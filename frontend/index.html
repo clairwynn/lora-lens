@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="system">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>LoRA Lens・透镜</title>
+  <link rel="icon" type="image/png" href="/assets/icon.png">
+  <link rel="stylesheet" href="/css/apple.css">
+  <!--LENS_BOOTSTRAP-->
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左侧毛玻璃侧边栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <img src="/assets/icon.png" class="brand-icon" alt="LoRA Lens">
+        <div class="brand-text">
+          <div class="brand-title">LoRA Lens</div>
+          <div class="brand-sub">透镜</div>
+        </div>
+      </div>
+
+      <div class="sidebar-actions">
+        <button id="btn-import-files" class="btn btn-primary btn-block" type="button">
+          <span data-icon="plus"></span>导入模型
+        </button>
+        <button id="btn-import-folder" class="btn btn-secondary btn-block" type="button">
+          <span data-icon="folder"></span>导入文件夹
+        </button>
+      </div>
+
+      <div class="drop-mini" id="drop-mini">
+        也可直接将文件或文件夹拖入窗口
+      </div>
+
+      <div class="queue-search-wrap">
+        <div class="search-box">
+          <span class="search-icon" data-icon="search"></span>
+          <input id="queue-search" class="input" type="text" placeholder="搜索模型 / 家族 / 用途…" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="queue-list" id="queue-list" aria-label="模型队列"></div>
+
+      <div class="sidebar-footer">
+        <div class="queue-stats" id="queue-stats">尚未导入模型</div>
+        <div class="sidebar-footer-btns">
+          <button id="btn-batch" class="btn btn-ghost btn-sm" type="button" title="批量清洗与汇总导出">
+            <span data-icon="layers"></span>批量处理
+          </button>
+          <button id="btn-settings" class="btn btn-ghost btn-sm" type="button" title="设置 (偏好设置)">
+            <span data-icon="settings"></span>设置
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧主工作区 -->
+    <main class="main-area">
+      <header class="topbar" id="topbar"></header>
+      <div class="subbar" id="subbar" hidden>
+        <div class="segmented seg-main" id="main-tabs" role="tablist">
+          <button class="seg-btn active" data-tab="overview" role="tab" type="button">概览</button>
+          <button class="seg-btn" data-tab="training" role="tab" type="button">训练参数</button>
+          <button class="seg-btn" data-tab="tags" role="tab" type="button">标签与提示词</button>
+          <button class="seg-btn" data-tab="meta" role="tab" type="button">元数据</button>
+          <button class="seg-btn" data-tab="online" role="tab" type="button">在线资料</button>
+        </div>
+        <div class="subbar-right" id="subbar-right"></div>
+      </div>
+      <div class="content-scroll" id="content-scroll">
+        <div class="content-container" id="content"></div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 全屏拖放遮罩提示 -->
+  <div class="drop-overlay" id="drop-overlay" hidden>
+    <div class="drop-overlay-card">
+      <div class="drop-overlay-icon" data-icon="download" data-size="40"></div>
+      <div class="drop-overlay-title">松开鼠标即可导入模型</div>
+      <div class="drop-overlay-sub">支持 .safetensors / .gguf 文件或整个文件夹，全程本地解析</div>
+    </div>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+  <input type="file" id="import-settings-input" accept=".json,application/json" style="display:none">
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>
