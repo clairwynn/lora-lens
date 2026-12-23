@@ -59,9 +59,6 @@
           <button id="btn-batch" class="btn btn-ghost btn-sm" type="button" title="批量清洗与汇总导出">
             <span data-icon="layers"></span>批量处理
           </button>
-          <button id="btn-settings" class="btn btn-ghost btn-sm" type="button" title="设置 (偏好设置)">
-            <span data-icon="settings"></span>设置
-          </button>
         </div>
       </div>
       <div class="sidebar-resizer" id="sidebar-resizer" title="拖动调整侧边栏宽度" role="separator" aria-orientation="vertical"></div>
@@ -71,16 +68,15 @@
     <main class="main-area">
       <header class="topbar" id="topbar"></header>
       <div class="subbar" id="subbar" hidden>
+        <button type="button" class="subbar-back-btn" id="subbar-back-btn" title="返回上一个模型 (Alt + ←)" aria-label="返回上一个模型">←</button>
         <div class="segmented seg-main" id="main-tabs" role="tablist">
           <button class="seg-btn active" data-tab="overview" role="tab" type="button">概览</button>
-          <button class="seg-btn" data-tab="training" role="tab" type="button">训练参数</button>
-          <button class="seg-btn" data-tab="tags" role="tab" type="button">标签与提示词</button>
+          <button class="seg-btn" data-tab="training" role="tab" type="button">训练与标签</button>
+          <button class="seg-btn" data-tab="weights" role="tab" type="button">权重与对比</button>
           <button class="seg-btn" data-tab="meta" role="tab" type="button">元数据</button>
-          <button class="seg-btn" data-tab="online" role="tab" type="button">在线资料</button>
         </div>
         <div class="subbar-right" id="subbar-right"></div>
       </div>
-      <div class="workspace-bar" id="workspace-bar" hidden></div>
       <div class="content-scroll" id="content-scroll">
         <div class="content-container" id="content"></div>
       </div>

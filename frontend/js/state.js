@@ -39,13 +39,11 @@ export function createItemShell(path) {
     jsonWrap: true,
     hashes: { sha256: '', autov3: '', status: 'idle', fromCache: false, error: '' },
     online: { status: 'idle', card: null, fromCache: false, error: '', attempts: [], stale: false, msg: '', lastQueryHash: '' },
-    selectedTags: [],
     tagsView: {
       search: '',
       folder: '*',
       sort: 'count',
-      showBlacklisted: false,
-      onlyCandidates: false,
+      layout: 'list',
     },
   };
 }

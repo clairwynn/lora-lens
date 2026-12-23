@@ -187,8 +187,9 @@ function notifyBadgeChange(ctxRef) {
     // 兜底直接刷新顶栏对比按钮文字
     const btn = document.getElementById('tb-compare-btn');
     if (btn) {
-      btn.innerHTML = `${icon('columns', 14)}对比${compareEntries.length ? ` (${compareEntries.length})` : ''}`;
-      btn.classList.toggle('btn-compare-active', compareEntries.length > 0);
+      const n = compareEntries.length;
+      btn.innerHTML = `${icon('columns', 17)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
+      btn.classList.toggle('has-items', n > 0);
     }
   }
 }
@@ -216,7 +217,10 @@ export function openCompareModal(ctx) {
           只看差异
         </label>
         <div class="cmp-vsep"></div>
-        <select id="cmp-cat-add-select" class="input input-sm" style="width:178px;font-size:11.5px;" title="把当前队列中属于该用途分类的本地模型批量加入对比">
+        <select id="cmp-model-add-select" class="input input-sm" style="width:168px;font-size:11.5px;" title="添加队列中的单个本地模型到对比表">
+          ${buildModelAddOptionsHtml()}
+        </select>
+        <select id="cmp-cat-add-select" class="input input-sm" style="width:166px;font-size:11.5px;" title="把当前队列中属于该分类或家族的模型批量加入对比">
           <option value="">批量添加同类型…</option>
           ${batchOptions}
         </select>
@@ -236,12 +240,12 @@ export function openCompareModal(ctx) {
   `;
 
   const footerHTML = `
-    <span class="tiny tertiary grow" style="text-align:left;">最多并排 ${MAX_COMPARE_COLS} 列 · 首列与列头已冻结 · 关闭再打开保留当前列表</span>
+    <div class="grow"></div>
     <button class="btn btn-primary" type="button" id="cmp-footer-close">完成</button>
   `;
 
   activeModalHandle = openModal({
-    title: `多模型参数对比（${compareEntries.length}）`,
+    title: '多模型参数对比',
     size: 'compare',
     flushBody: true,
     bodyHTML,
@@ -259,6 +263,17 @@ export function openCompareModal(ctx) {
         drawCompareTable();
         const panel = root.querySelector('#cmp-search-panel');
         if (panel) { panel.hidden = true; panel.innerHTML = ''; }
+      });
+      root.querySelector('#cmp-model-add-select')?.addEventListener('change', (e) => {
+        const p = e.target.value;
+        e.target.value = '';
+        if (!p) return;
+        if (addLocalToCompare(p, { ctx: modalCtx })) {
+          drawCompareTable();
+          loadAllColumnsData().then(() => {
+            if (modalRootEl && modalRootEl.isConnected) drawCompareTable();
+          });
+        }
       });
       root.querySelector('#cmp-cat-add-select').addEventListener('change', (e) => {
         const v = e.target.value;
@@ -341,7 +356,7 @@ function renderOnlineCandidates(root, itemsArr, sourceLabel) {
   const blurOn = state.config.nsfwBlur !== false;
   panel.innerHTML = `
     <div class="flex mb-8" style="justify-content:space-between;align-items:center;">
-      <span class="tiny muted">找到 ${itemsArr.length} 个在线候选（来源：${escapeHtml(sourceLabel)}）——点击「+ 对比」直接作为在线列加入（不下载模型）：</span>
+      <span class="tiny muted">找到 ${itemsArr.length} 个在线模型：</span>
       <button class="btn btn-ghost btn-sm" type="button" id="cmp-panel-hide" style="padding:2px 6px;">收起</button>
     </div>
     <div class="cmp-cand-grid">
@@ -357,7 +372,7 @@ function renderOnlineCandidates(root, itemsArr, sourceLabel) {
               <div class="cmp-cand-title" title="${escapeAttr(it.model_name + ' · ' + (it.version_name || ''))}">${escapeHtml(it.model_name)}</div>
               <div class="tiny tertiary ellipsis">${escapeHtml(it.version_name || '')}${it.base_model ? ' · ' + escapeHtml(it.base_model) : ''}</div>
               <div class="flex mt-4" style="gap:4px;margin-top:4px;">
-                <button class="btn btn-secondary btn-sm" type="button" data-cmp-pick="${idx}" style="font-size:10.5px;padding:2px 8px;">+ 加入对比</button>
+                <button class="btn btn-secondary btn-sm" type="button" data-cmp-pick="${idx}" style="font-size:10.5px;padding:2px 8px;">添加</button>
               </div>
             </div>
           </div>
@@ -442,27 +457,41 @@ async function prepareColumns() {
 
 let _latestColsPromise = Promise.resolve([]);
 
+function buildModelAddOptionsHtml() {
+  const opts = ['<option value="">添加队列模型…</option>'];
+  for (const p of (state.order || [])) {
+    if (!p || !String(p).toLowerCase().endsWith('.safetensors')) continue;
+    if (isLocalInCompare(p)) continue;
+    const it = state.items.get(p);
+    const name = (it && it.info && it.info.name) || String(p).split(/[\\/]/).pop();
+    opts.push(`<option value="${escapeAttr(p)}" title="${escapeAttr(p)}">${escapeHtml(name.length > 30 ? name.slice(0, 29) + '…' : name)}</option>`);
+  }
+  return opts.join('');
+}
+
+function refreshModelAddSelectDom() {
+  if (!modalRootEl || !modalRootEl.isConnected) return;
+  const sel = modalRootEl.querySelector('#cmp-model-add-select');
+  if (sel) sel.innerHTML = buildModelAddOptionsHtml();
+}
+
 export function drawCompareTable() {
+  refreshModelAddSelectDom();
   const host = modalRootEl ? modalRootEl.querySelector('#cmp-table-host') : null;
   const wrap = modalRootEl ? modalRootEl.querySelector('#cmp-table-wrap') : null;
   const sumBar = modalRootEl ? modalRootEl.querySelector('#cmp-summary-bar') : null;
   const titleEl = activeModalHandle && modalRootEl ? modalRootEl.querySelector('.modal-title') : null;
 
-  if (titleEl) titleEl.textContent = `多模型参数对比（${compareEntries.length}）`;
+  if (titleEl) titleEl.textContent = '多模型参数对比';
   if (!host) return;
 
   if (!compareEntries.length) {
     if (sumBar) sumBar.innerHTML = '';
     host.innerHTML = `
-      <div class="empty-state" style="padding:48px 20px;">
-        <div style="color:var(--accent-bright);margin-bottom:10px;">${icon('columns', 32)}</div>
-        <div class="bold" style="font-size:14px;">对比表还是空的</div>
-        <div class="small muted mt-8">你可以：</div>
-        <div class="small muted" style="line-height:1.8;margin-top:4px;">
-          1. 在左侧队列勾选模型前的圆圈，或右键模型选择「加入对比」/「将同分类全部加入对比」<br>
-          2. 在上方「一键拉入同分类…」批量拉入同用途模型<br>
-          3. 在右上角搜索 CivitAI 或粘贴模型链接，直接把在线模型拉进来对比
-        </div>
+      <div class="empty-state" style="padding:42px 20px;">
+        <div style="color:var(--accent-bright);margin-bottom:10px;">${icon('columns', 30)}</div>
+        <div class="bold" style="font-size:14px;">对比列表为空</div>
+        <div class="small muted mt-8">从上方下拉添加队列模型，或搜索 CivitAI 添加在线列。</div>
       </div>
     `;
     return;
@@ -628,7 +657,7 @@ function renderColsToDom(cols) {
     }
   }
 
-  const secTrain = { title: `训练参数并集（${canonsOrder.length} 个参数维度，内嵌与配置来源并列）`, rows: [] };
+  const secTrain = { title: `训练参数（${canonsOrder.length}）`, rows: [] };
   const trainMaps = cols.map(c => {
     const m = new Map();
     if (c.training && Array.isArray(c.training.groups)) {

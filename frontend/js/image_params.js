@@ -209,12 +209,10 @@ export function openImageParamsModal(ctx, initialPaths = []) {
             <span class="small bold">正向提示词 (Positive Prompt)</span>
             <div class="flex wrap gap-6">
               <button class="btn btn-ghost btn-sm" type="button" id="ip-copy-pos-clean" title="去掉 &lt;lora:…&gt; 标签后复制">复制纯提示词</button>
-              <button class="btn btn-outline btn-sm" type="button" id="ip-copy-pos">复制原文</button>
-              <button class="btn btn-primary btn-sm" type="button" id="ip-load-pos">装入拼装栏</button>
+              <button class="btn btn-primary btn-sm" type="button" id="ip-copy-pos">复制原文</button>
             </div>
           </div>
           <div class="code-block" style="max-height:220px;background:var(--bg-fill);white-space:pre-wrap;">${escapeHtml(info.positive)}</div>
-          ${!state.activePath ? `<div class="tiny tertiary mt-8">提示：「装入拼装栏」需要队列中至少有一个选中的模型作为提示词载体。</div>` : ''}
         </div>
       ` : ''}
 
@@ -260,18 +258,5 @@ export function openImageParamsModal(ctx, initialPaths = []) {
       copyText(s, false, 'LoRA 串');
     });
 
-    content.querySelector('#ip-load-pos')?.addEventListener('click', () => {
-      if (!state.activePath || !state.items.has(state.activePath)) {
-        toast('请先导入并选中一个模型，才能把提示词装入拼装栏', 'info');
-        return;
-      }
-      const targetItem = state.items.get(state.activePath);
-      const clean = stripLoraTokens(info.positive);
-      const tags = clean.split(/[,，\n]+/).map(s => s.trim()).filter(Boolean);
-      const added = ctx.mergeTagsIntoPrompt(targetItem, tags);
-      toast(`已将 ${added} 个标签片段装入当前模型的提示词拼装栏`, 'success', 3000, targetItem.info ? targetItem.info.name : '');
-      modalHandle.close();
-      ctx.switchTab('tags');
-    });
   }
 }

@@ -4,11 +4,10 @@ import { api, localImageUrl } from './api.js';
 import { icon, hydrateIcons } from './icons.js';
 import { escapeHtml, escapeAttr, toast, openModal, confirmDialog, copyText, openDropdownMenu } from './ui.js';
 import { state, activeItem, createItemShell, buildEditMetaFromInfo, dirtyKeys, isDirty, applyTheme, sortedMetaObject } from './state.js';
-import { renderOverview } from './overview.js';
-import { renderTagsView } from './tags.js';
+import { renderOverview, refreshOverviewMediaDom } from './overview.js';
 import { renderMetaEditor, ensureFullMeta } from './editor.js';
-import { renderOnlineView, openHashLookupModal, refreshAnalysisWithOnlineCard } from './online.js';
-import { renderTrainingView } from './training.js';
+import { renderOverviewOnlineBlock, openHashLookupModal, refreshAnalysisWithOnlineCard } from './online.js';
+import { renderTrainingView, renderWeightsView } from './training.js';
 import { openSettingsModal } from './settings.js';
 import { openBatchModal } from './batch.js';
 import { openImageParamsModal } from './image_params.js';
@@ -121,7 +120,6 @@ function bindGlobalEvents() {
   document.getElementById('btn-import-files').addEventListener('click', () => pickAndImportFiles());
   document.getElementById('btn-import-folder').addEventListener('click', () => pickAndImportFolder());
   document.getElementById('btn-batch').addEventListener('click', () => openBatchModal(ctx));
-  document.getElementById('btn-settings').addEventListener('click', () => openSettingsModal('general', ctx));
 
   const qs = document.getElementById('queue-search');
   qs.addEventListener('input', () => {
@@ -132,6 +130,7 @@ function bindGlobalEvents() {
   document.querySelectorAll('#main-tabs .seg-btn').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
   });
+  document.getElementById('subbar-back-btn')?.addEventListener('click', () => goBackModelHistory());
 
   initQueueTools();
 
@@ -151,8 +150,11 @@ function bindGlobalEvents() {
       handleSaveShortcut();
     } else if (e.ctrlKey && key === 'f') {
       e.preventDefault();
-      const targetSel = state.activeTab === 'meta' ? '#meta-search-input' : state.activeTab === 'tags' ? '#tag-filter-search' : (state.activeTab === 'training' ? '#tr-filter-input' : '#queue-search');
-      const el = document.querySelector(targetSel) || document.getElementById('queue-search');
+      const el = (state.activeTab === 'meta' && document.getElementById('meta-search-input'))
+        || document.getElementById('tr-filter-input')
+        || document.getElementById('tag-filter-search')
+        || document.getElementById('w-mod-search')
+        || document.getElementById('queue-search');
       if (el) { el.focus(); el.select(); }
     }
   });
@@ -568,7 +570,6 @@ async function selectModel(path, force = false, opts = {}) {
   if (!syncQueueActiveSelection()) renderQueueList();
   renderTopbar();
   renderActiveView();
-  renderWorkspaceBar();
   renderStatusBar();
   scheduleQueuePersist();
 }
@@ -679,13 +680,19 @@ async function removeItemFromQueue(path) {
   renderQueueList();
   renderTopbar();
   renderActiveView();
-  renderWorkspaceBar();
   renderStatusBar();
   scheduleQueuePersist();
 }
 
 function switchTab(tab) {
-  if (!['overview', 'training', 'tags', 'meta', 'online'].includes(tab)) return;
+  if (tab === 'tags') {
+    tab = 'training';
+    const cur0 = activeItem();
+    if (cur0) cur0._trSection = 'tags';
+  } else if (tab === 'online') {
+    tab = 'overview';
+  }
+  if (!['overview', 'training', 'weights', 'meta'].includes(tab)) return;
   state.activeTab = tab;
   const it = activeItem();
   if (tab === 'meta' && it && it.info && it.info.metadata_slim) {
@@ -745,7 +752,7 @@ function pumpHashQueue() {
 async function doHashTask({ item, force, resolve }) {
   try {
     item.hashes.status = 'loading';
-    if (state.activePath === item.path && state.activeTab === 'online') renderOnlineOnly();
+    if (state.activePath === item.path && state.activeTab === 'overview') renderOnlineOnly();
     scheduleQueueRender();
     const r = await api('files/hash', { path: item.path, force: !!force });
     if (r.ok === false) throw new Error(r.error || '哈希计算失败');
@@ -757,7 +764,7 @@ async function doHashTask({ item, force, resolve }) {
       error: '',
     };
     if (state.activePath === item.path) {
-      if (state.activeTab === 'online') renderOnlineOnly();
+      if (state.activeTab === 'overview') renderOnlineOnly();
     }
     if (!force && state.config.autoOnlineLookup !== false && !item._skipAutoOnline) {
       queueAutoOnlineLookup(item);
@@ -765,7 +772,7 @@ async function doHashTask({ item, force, resolve }) {
   } catch (e) {
     item.hashes.status = 'error';
     item.hashes.error = e.message || String(e);
-    if (state.activePath === item.path && state.activeTab === 'online') renderOnlineOnly();
+    if (state.activePath === item.path && state.activeTab === 'overview') renderOnlineOnly();
   } finally {
     item._hashPromise = null;
     scheduleQueueRender();
@@ -827,7 +834,7 @@ async function doOnlineLookup(item, force = false) {
   item.online.error = '';
   item.online.networkError = false;
   item.online.msg = '正在按哈希匹配（SHA-256 → 12位标准 AutoV3，自动回退镜像源与直连兜底）…';
-  if (state.activePath === item.path && state.activeTab === 'online') renderOnlineOnly();
+  if (state.activePath === item.path && state.activeTab === 'overview') renderOnlineOnly();
 
   try {
     const r = await api('online/lookup', { sha256, autov3, force: !!force, only_cache: false, model_path: item.path });
@@ -884,16 +891,18 @@ async function doOnlineLookup(item, force = false) {
 
   if (seq !== item._onlineReqSeq) return;
   scheduleQueueRender();
-  if (state.activePath === item.path && state.activeTab === 'online') renderOnlineOnly();
+  if (state.activePath === item.path && state.activeTab === 'overview') renderOnlineOnly();
   if (item.online && item.online.card) refreshAnalysisWithOnlineCard(item, ctx);
 }
 
 function renderOnlineOnly() {
-  const content = document.getElementById('content');
   const it = activeItem();
-  if (it && it.info && state.activeTab === 'online') {
-    renderOnlineView(content, it, ctx);
+  if (!it || !it.info || state.activeTab !== 'overview') return;
+  const host = document.getElementById('ov-online-host');
+  if (host && host.isConnected) {
+    renderOverviewOnlineBlock(host, it, ctx);
   }
+  refreshOverviewMediaDom(it);
 }
 
 // ============================ 渲染侧边栏 / 顶栏 / 主视图 ============================
@@ -1368,7 +1377,7 @@ function openQueueContextMenu(anchorOrEvent, path) {
   ];
   if (cat && cat !== '未分类') {
     items.push({
-      label: `将同分类（「${cat}」）全部加入对比`,
+      label: `将同分类（「${cat}」）加入参数对比`,
       icon: 'layers',
       onClick: () => { addCategoryToCompare(cat, ctx); updateCompareBadgeOnly(); },
     });
@@ -1399,10 +1408,11 @@ function middleEllipsisPath(p, maxLen = 58) {
 }
 
 function updateCompareBadgeOnly() {
+  const n = getCompareCount();
+  const html = `${icon('columns', 17)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
   document.querySelectorAll('#tb-compare-btn').forEach(btn => {
-    const n = getCompareCount();
-    btn.innerHTML = `${icon('columns', 14)}对比${n ? ` (${n})` : ''}`;
-    btn.classList.toggle('btn-compare-active', n > 0);
+    btn.innerHTML = html;
+    btn.classList.toggle('has-items', n > 0);
   });
 }
 
@@ -1420,76 +1430,65 @@ function openTopbarMoreMenu(anchorBtn, it) {
   openDropdownMenu(anchorBtn, items, { align: 'right' });
 }
 
+function renderSubbarRight() {
+  const sr = document.getElementById('subbar-right');
+  if (!sr) return;
+  const it = activeItem();
+  sr.innerHTML = (it && isDirty(it)) ? '<span class="tiny" style="color:var(--orange-text);">未保存</span>' : '';
+}
+
 function renderTopbar() {
   const topbar = document.getElementById('topbar');
   const subbar = document.getElementById('subbar');
   const it = activeItem();
+  if (!it && state.activeTab !== 'overview') state.activeTab = 'overview';
+  if (state.activeTab && !['overview', 'training', 'weights', 'meta'].includes(state.activeTab)) {
+    state.activeTab = 'overview';
+  }
 
   document.querySelectorAll('#main-tabs .seg-btn').forEach(b => {
     b.classList.toggle('active', b.getAttribute('data-tab') === state.activeTab);
   });
 
+  const backBtn = document.getElementById('subbar-back-btn');
+  if (backBtn) {
+    const canBack = ((state.historyBack || []).some(p => p && p !== state.activePath && state.items.has(p)))
+      || ((state.recentPaths || []).some(p => p && p !== state.activePath && state.items.has(p)));
+    backBtn.disabled = !canBack;
+  }
+
+  renderSubbarRight();
+  subbar.hidden = !it;
+
   const themeIcon = document.documentElement.getAttribute('data-theme') === 'dark' ? 'sun' : 'moon';
   const cmpCount = getCompareCount();
-  const cmpBtnHtml = `<button class="btn btn-secondary btn-sm ${cmpCount ? 'btn-compare-active' : ''}" type="button" id="tb-compare-btn" title="打开多模型参数对比大表">${icon('columns', 14)}对比${cmpCount ? ` (${cmpCount})` : ''}</button>`;
+  const cmpBtnHtml = `<button class="tb-ico-btn tb-compare-btn ${cmpCount ? 'has-items' : ''}" type="button" id="tb-compare-btn" title="多模型参数对比" aria-label="多模型参数对比">${icon('columns', 17)}${cmpCount ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${cmpCount}</span>` : ''}</button>`;
 
-  if (!it) {
-    subbar.hidden = true;
-    topbar.innerHTML = `
-      <div class="topbar-left"></div>
-      <div class="topbar-actions">
-        ${cmpBtnHtml}
-        <button class="btn btn-ghost btn-icon" type="button" id="tb-theme" title="切换浅色 / 深色主题">${icon(themeIcon, 17)}</button>
-        <button class="btn btn-ghost btn-icon" type="button" id="tb-settings" title="偏好设置">${icon('settings', 17)}</button>
-        <button class="btn btn-ghost btn-sm" type="button" id="tb-more-btn" title="更多功能">⋯ 更多</button>
-        ${windowControlsHtml()}
-      </div>
-    `;
-    topbar.querySelector('#tb-theme').addEventListener('click', toggleThemeQuick);
-    topbar.querySelector('#tb-settings').addEventListener('click', () => openSettingsModal('general', ctx));
-    topbar.querySelector('#tb-more-btn').addEventListener('click', (ev) => openTopbarMoreMenu(ev.currentTarget, null));
-    topbar.querySelector('#tb-compare-btn').addEventListener('click', () => openCompareModal(ctx));
-    updateWindowControlsVisibility();
-    return;
-  }
-
-  subbar.hidden = false;
-  const dirty = isDirty(it);
-  const info = it.info;
-
-  let subbarHint = '';
-  if (info) {
-    if (state.activeTab === 'tags') subbarHint = `已选 ${it.selectedTags.length} 个标签`;
-    else if (state.activeTab === 'meta') {
-      const cnt = (info.meta_key_count != null) ? info.meta_key_count : Object.keys(it.editMeta || {}).length;
-      subbarHint = `${cnt} 个字段${dirty ? ' · 有未保存修改' : ''}`;
-    }
-  }
-  document.getElementById('subbar-right').innerHTML = subbarHint ? `<span class="tiny tertiary">${escapeHtml(subbarHint)}</span>` : '';
+  const info = it && it.info;
+  const dirty = !!(it && isDirty(it));
+  const stemText = info ? (info.stem || info.name || '') : (it ? it.path.split(/[\\/]/).pop() : '');
 
   topbar.innerHTML = `
     <div class="topbar-left">
-      <h1 class="topbar-title" title="${escapeAttr(info ? info.name : it.path)}">${escapeHtml(info ? info.name : it.path.split(/[\\/]/).pop())}${dirty ? ' <span class="badge badge-blue" style="vertical-align:middle;font-size:11px;">未保存</span>' : ''}</h1>
-      <div class="topbar-sub">
-        ${info ? `<span class="badge badge-gray">${escapeHtml(info.ext.slice(1).toUpperCase())}</span><span class="tiny tertiary">${escapeHtml(info.file_size_text)}</span>` : ''}
-        <button class="topbar-path-btn mono" type="button" id="tb-copy-path" title="${escapeAttr(it.path)}\n点击复制完整路径">${escapeHtml(middleEllipsisPath(it.path, 62))}</button>
-      </div>
+      ${stemText ? `<button type="button" class="tb-stem-btn" id="tb-stem-btn" title="${escapeAttr(it.path)}">${escapeHtml(stemText)}</button>` : '<span class="tb-stem-static"></span>'}
+      ${dirty ? '<span class="tb-dirty-dot" title="元数据有未保存的修改"></span>' : ''}
+      ${it ? `<button type="button" class="btn btn-ghost btn-icon tb-copy-mini" id="tb-copy-path" title="复制完整路径 (${escapeAttr(it.path)})" aria-label="复制文件路径">${icon('copy', 13)}</button>` : ''}
     </div>
     <div class="topbar-actions">
       ${cmpBtnHtml}
-      <div style="width:1px;height:18px;background:var(--border-hairline);margin:0 3px;"></div>
-      <button class="btn btn-ghost btn-icon" type="button" id="tb-theme" title="切换浅色 / 深色主题">${icon(themeIcon, 17)}</button>
-      <button class="btn btn-ghost btn-icon" type="button" id="tb-settings" title="偏好设置">${icon('settings', 17)}</button>
-      <button class="btn btn-ghost btn-sm" type="button" id="tb-more-btn" title="更多操作（所在目录、图片参数解析、哈希反查等）">⋯ 更多</button>
+      <button class="btn btn-ghost btn-icon tb-ico-btn" type="button" id="tb-theme" title="切换浅色 / 深色主题" aria-label="切换主题">${icon(themeIcon, 16)}</button>
+      <button class="btn btn-ghost btn-icon tb-ico-btn" type="button" id="tb-settings" title="偏好设置" aria-label="偏好设置">${icon('settings', 16)}</button>
+      <button class="btn btn-ghost btn-icon tb-ico-btn" type="button" id="tb-more-btn" title="更多操作" aria-label="更多操作">${icon('more', 18)}</button>
       ${windowControlsHtml()}
     </div>
   `;
 
-  topbar.querySelector('#tb-theme').addEventListener('click', toggleThemeQuick);
-  topbar.querySelector('#tb-settings').addEventListener('click', () => openSettingsModal('general', ctx));
-  topbar.querySelector('#tb-more-btn').addEventListener('click', (ev) => openTopbarMoreMenu(ev.currentTarget, it));
-  topbar.querySelector('#tb-compare-btn').addEventListener('click', () => openCompareModal(ctx));
-  topbar.querySelector('#tb-copy-path')?.addEventListener('click', () => copyText(it.path, false, '完整路径'));
+  topbar.querySelector('#tb-theme')?.addEventListener('click', toggleThemeQuick);
+  topbar.querySelector('#tb-settings')?.addEventListener('click', () => openSettingsModal('general', ctx));
+  topbar.querySelector('#tb-more-btn')?.addEventListener('click', (ev) => openTopbarMoreMenu(ev.currentTarget, it));
+  topbar.querySelector('#tb-compare-btn')?.addEventListener('click', () => openCompareModal(ctx));
+  topbar.querySelector('#tb-copy-path')?.addEventListener('click', () => { if (it) copyText(it.path, false, '完整路径'); });
+  topbar.querySelector('#tb-stem-btn')?.addEventListener('click', () => { if (it) copyText(it.path, false, '完整路径'); });
   updateWindowControlsVisibility();
 }
 
@@ -1570,9 +1569,9 @@ function renderActiveView() {
 
   if (state.activeTab === 'overview') renderOverview(content, it, ctx);
   else if (state.activeTab === 'training') renderTrainingView(content, it, ctx);
-  else if (state.activeTab === 'tags') renderTagsView(content, it, ctx);
+  else if (state.activeTab === 'weights') renderWeightsView(content, it, ctx);
   else if (state.activeTab === 'meta') renderMetaEditor(content, it, ctx);
-  else if (state.activeTab === 'online') renderOnlineView(content, it, ctx);
+  else renderOverview(content, it, ctx);
 }
 
 // ============================ 视图共享上下文 ctx ============================
@@ -1581,20 +1580,6 @@ async function openExternal(kind, target) {
   const r = await api('fs/open', { kind, target });
   if (r.ok === false) throw new Error(r.error || '无法打开目标');
   return r;
-}
-
-function mergeTagsIntoPrompt(item, tags) {
-  const set = new Set(item.selectedTags);
-  let added = 0;
-  for (const t of tags || []) {
-    const clean = String(t || '').trim();
-    if (clean && !set.has(clean)) {
-      set.add(clean);
-      item.selectedTags.push(clean);
-      added++;
-    }
-  }
-  return added;
 }
 
 // ============================ 界面偏好、侧栏分组/调宽、历史返回与启动缓存恢复 ============================
@@ -1683,85 +1668,28 @@ function goBackModelHistory() {
   if (recents.length) selectModel(recents[0], false, { skipHistory: true }).catch(() => {});
 }
 
-function renderWorkspaceBar() {
-  const bar = document.getElementById('workspace-bar');
-  if (!bar) return;
-  const recents = (state.recentPaths || []).filter(p => state.items.has(p));
-  if (state.activePath && !recents.includes(state.activePath)) recents.unshift(state.activePath);
-  if (recents.length < 2) {
-    bar.hidden = true;
-    bar.innerHTML = '';
-    return;
-  }
-  bar.hidden = false;
-  const canBack = (state.historyBack || []).some(p => state.items.has(p)) || recents.length >= 2;
-  bar.innerHTML = `
-    <button type="button" class="ws-back-btn" id="ws-back-btn" title="返回上一个查看的模型 (Alt + ←)" ${canBack ? '' : 'disabled'}>← 返回</button>
-    <div class="ws-tabs">
-      ${recents.map(p => {
-        const it = state.items.get(p);
-        const nm = (it && it.info && it.info.name) || p.split(/[\\/]/).pop();
-        return `<button type="button" class="ws-tab ${p === state.activePath ? 'active' : ''}" data-wspath="${escapeAttr(p)}" title="${escapeAttr(p)}">
-          <span class="ws-tab-name">${escapeHtml(nm)}</span>
-          <span class="ws-tab-close" data-wsclose="${escapeAttr(p)}" title="从最近页签中隐藏（不移出队列）">×</span>
-        </button>`;
-      }).join('')}
-    </div>
-  `;
-  bar.querySelector('#ws-back-btn')?.addEventListener('click', () => goBackModelHistory());
-  bar.querySelectorAll('[data-wspath]').forEach(tab => {
-    tab.addEventListener('click', (e) => {
-      const closeEl = e.target.closest('[data-wsclose]');
-      if (closeEl) {
-        e.stopPropagation();
-        const cp = closeEl.getAttribute('data-wsclose');
-        state.recentPaths = (state.recentPaths || []).filter(p => p !== cp);
-        renderWorkspaceBar();
-        return;
-      }
-      const p = tab.getAttribute('data-wspath');
-      if (p && p !== state.activePath) selectModel(p, false).catch(() => {});
-    });
-  });
-}
 
 function renderStatusBar() {
   const sb = document.getElementById('statusbar');
   if (!sb || sb.hidden) return;
   const it = activeItem();
-  let stateTxt = '未选中模型';
-  if (it) {
-    stateTxt = it.loading ? '正在读取文件头…' : (it.error ? '读取失败' : '本地已解析');
-  }
-  const rightParts = [];
-  if (it && it.info) {
-    const a = it.info.analysis || {};
-    if (a.base_family || it.info.family_label) rightParts.push(String(a.base_family || it.info.family_label));
-    const rk = a.rank || a.rank_from_meta;
-    if (rk) rightParts.push(`Rank ${rk}`);
-    const mk = it.info.meta_key_count || Object.keys(it.info.parsed_metadata || {}).length;
-    if (mk) rightParts.push(`内嵌字段 ${mk} 个`);
-  }
-  const restoredNote = state._restoredSummary ? `<span class="sb-item">${escapeHtml(state._restoredSummary)}</span><span class="sb-sep"></span>` : '';
+  const info = it && it.info;
+  const formatTxt = info ? `${String(info.ext || '').replace('.', '').toUpperCase()}${info.file_size_text ? ' · ' + info.file_size_text : ''}` : (it && it.loading ? '正在读取…' : '未选中模型');
+  const dirPath = it ? it.path.replace(/[\\/][^\\/]+$/, '') : '';
   sb.innerHTML = `
     <div class="statusbar-left">
-      ${restoredNote}
-      <span class="sb-item"><span class="sb-dot ${it && !it.loading && !it.error ? 'ok' : ''}"></span>${escapeHtml(stateTxt)}</span>
+      <span class="sb-item"><span class="sb-dot ${info && !it.error ? 'ok' : ''}"></span>${escapeHtml(formatTxt)}</span>
       <span class="sb-sep"></span>
-      <span class="sb-item">队列 ${state.order.length} 个模型</span>
-      ${it ? `<span class="sb-sep"></span><span class="sb-item" title="${escapeAttr(it.path)}">${escapeHtml(shortNameOf(it))}</span>` : ''}
+      <span class="sb-item">队列 ${state.order.length}</span>
+      ${state._restoredSummary ? `<span class="sb-sep"></span><span class="sb-item sb-restored-note">${escapeHtml(state._restoredSummary)}</span>` : ''}
     </div>
     <div class="statusbar-right">
-      ${rightParts.map(t => `<span class="sb-item">${escapeHtml(t)}</span>`).join('')}
-      ${rightParts.length ? '<span class="sb-sep"></span>' : ''}
-      <span class="sb-item" style="color:var(--text-tertiary);">Alt + ← 返回 · Ctrl + O 导入</span>
+      ${dirPath ? `<button type="button" class="sb-path-btn" id="sb-copy-dir-btn" title="${escapeAttr(dirPath)}（点击复制目录路径）">${escapeHtml(middleEllipsisPath(dirPath, 62))}</button>` : ''}
     </div>
   `;
-}
-
-function shortNameOf(it) {
-  const nm = (it.info && it.info.name) || String(it.path || '').split(/[\\/]/).pop();
-  return nm.length > 34 ? nm.slice(0, 33) + '…' : nm;
+  sb.querySelector('#sb-copy-dir-btn')?.addEventListener('click', () => {
+    if (dirPath) copyText(dirPath, false, '目录路径');
+  });
 }
 
 async function restoreSessionQueue() {
@@ -1830,12 +1758,13 @@ async function restoreSessionQueue() {
       }
     }
     state.order = state.order.filter(p => state.items.has(p));
+    renderQueueList();
     if (restoredPaths.length) {
       state._restoredSummary = `已从本地缓存恢复 ${restoredPaths.length} 项`;
       const target = restoredPaths.includes(activePath) ? activePath : restoredPaths[0];
       await selectModel(target, true, { skipHistory: true });
       state.recentPaths = [target];
-      renderWorkspaceBar();
+      renderQueueList();
       scheduleQueuePersist();
       if (missing > 0) toast(`已跳过 ${missing} 个磁盘上不存在的文件`, 'info', 2600);
     } else {
@@ -1950,8 +1879,7 @@ async function cleanupMissingQueueItems() {
     renderQueueList();
     renderTopbar();
     renderActiveView();
-    renderWorkspaceBar();
-    renderStatusBar();
+      renderStatusBar();
     scheduleQueuePersist();
     toast(`已清理 ${missingSet.size} 个失效路径`, 'success', 2400);
   } catch (e) {
@@ -1976,7 +1904,6 @@ async function clearQueueConfirm() {
   renderQueueList();
   renderTopbar();
   renderActiveView();
-  renderWorkspaceBar();
   renderStatusBar();
   scheduleQueuePersist();
 }
@@ -1995,7 +1922,9 @@ const ctx = {
   applyAnnotationFresh,
   renderQueueList,
   renderTopbar,
+  renderSubbarRight,
   renderActiveView,
+  refreshOverviewMedia: (it) => refreshOverviewMediaDom(it || activeItem()),
   openCategoryModal: (item) => openCategoryModal(item, ctx),
   openFamilyModal: (item) => openFamilyModal(item, ctx),
   openTrainBaseModal: (item) => openTrainBaseModal(item, ctx),
@@ -2005,7 +1934,6 @@ const ctx = {
   selectModelInQueue: (path) => { selectModel(path, false); },
   openSettings: (tab) => openSettingsModal(tab, ctx),
   openExternal,
-  mergeTagsIntoPrompt,
   applyFreshInfo: (item, info) => {
     applyFreshInfo(item, info, {});
     renderQueueList();
@@ -2020,12 +1948,6 @@ const ctx = {
   loadSingleInspect,
   onConfigChanged,
   openImageParams: (paths) => openImageParamsModal(ctx, paths || []),
-  updatePromptCountHint: (n) => {
-    if (state.activeTab === 'tags') {
-      const el = document.getElementById('subbar-right');
-      if (el) el.innerHTML = `<span class="tiny tertiary">已选 ${n} 个标签</span>`;
-    }
-  },
 };
 
 // ============================ 无边框窗口右上角 Win11 窗控与拖拽 ============================

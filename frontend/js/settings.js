@@ -9,12 +9,12 @@ const TABS = [
   { id: 'general', label: '通用', icon: 'settings' },
   { id: 'appearance', label: '外观', icon: 'eye' },
   { id: 'network', label: '联网与代理', icon: 'globe' },
-  { id: 'tags', label: '标签与黑名单', icon: 'tag' },
   { id: 'data', label: '数据与备份', icon: 'shield' },
 ];
 
 export function openSettingsModal(initialTab = 'general', ctx) {
   let active = initialTab || 'general';
+  if (active === 'tags') active = 'general';
   let draft = JSON.parse(JSON.stringify(state.config || {}));
 
   const persistPartial = async (partial) => {
@@ -178,7 +178,7 @@ export function openSettingsModal(initialTab = 'general', ctx) {
           </div>
           ${inputRow('proxyUrl', '自定义代理地址', '支持 HTTP 与 SOCKS5，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080', 'proxyMode')}
           ${inputRow('apiBaseUrl', 'CivitAI 官方 API 地址', '默认 https://civitai.com/api/v1', 'any')}
-          ${toggleRow('enableMirrorFallback', '启用镜像站自动回退（推荐开启）', '当官方 API 超时或被墙时自动改走镜像站获取资料、搜索与卡片数据。')}
+          ${toggleRow('enableMirrorFallback', '启用镜像站自动回退', '当官方 API 超时或被墙时自动改走镜像站获取资料、搜索与卡片数据。')}
           ${inputRow('mirrorApiBaseUrl', '镜像 API 地址', '默认 https://civitai.red/api/v1（实测可用，兼容哈希反查与搜索，并支持直连兜底）', 'any')}
           ${inputRow('mirrorWebBaseUrl', '镜像站网页链接前缀', '镜像源卡片点击「打开原网页」时使用的站点域名前缀，默认 https://civitai.red', 'any')}
           <div class="pref-row">
@@ -256,65 +256,6 @@ export function openSettingsModal(initialTab = 'general', ctx) {
       });
     }
 
-    else if (active === 'tags') {
-      body.innerHTML = `
-        <h4 class="settings-page-title">标签与黑名单</h4>
-        <div class="pref-group">
-          ${numberRow('suggestedPromptCount', '「装入 Top N」默认数量', '点击标签页的「装入 Top N」时默认装入的标签数量', 1, 200)}
-          ${numberRow('coverageThreshold', '触发词候选覆盖率阈值（%）', '标签在某训练文件夹中图片覆盖率 ≥ 该值且不在黑名单内，即标记为触发词候选', 1, 100)}
-          ${toggleRow('blacklistEnabled', '启用通用非触发词过滤', '把画质词、常见动作与视角词从触发词候选中排除（可在标签页临时查看或重新勾选）')}
-          <div class="pref-row">
-            <div><div class="pref-label">匹配方式</div><div class="pref-desc">「包含匹配」会命中包含关键词的标签（如 1girl 会过滤 solo 1girl 组合）；「精确」仅整词完全相等；「正则」按正则表达式匹配。</div></div>
-            <div class="pref-control">
-              <select class="input input-sm" id="cfg-blacklistMethod">
-                <option value="partial" ${draft.blacklistMethod === 'partial' ? 'selected' : ''}>包含匹配 (partial)</option>
-                <option value="exact" ${draft.blacklistMethod === 'exact' ? 'selected' : ''}>精确匹配 (exact)</option>
-                <option value="regex" ${draft.blacklistMethod === 'regex' ? 'selected' : ''}>正则匹配 (regex)</option>
-              </select>
-            </div>
-          </div>
-        </div>
-        <div class="pref-group" style="padding:14px 16px;">
-          <div class="flex mb-8" style="justify-content:space-between;">
-            <div>
-              <div class="pref-label">黑名单词表</div>
-              <div class="pref-desc">用英文逗号或换行分隔，留空则不使用黑名单。</div>
-            </div>
-            <button class="btn btn-outline btn-sm" type="button" id="reset-bl-btn">恢复默认黑名单</button>
-          </div>
-          <textarea class="input mono" id="cfg-blacklist" rows="8" style="font-size:11.5px;">${escapeHtml(draft.blacklist || '')}</textarea>
-          <div class="tiny tertiary mt-8" id="bl-count-label"></div>
-        </div>
-      `;
-
-      bindNumbers(body, persistPartial, ['suggestedPromptCount', 'coverageThreshold'], (k) => ctx.onConfigChanged && ctx.onConfigChanged([k]));
-      bindToggles(body, persistPartial, (k) => ctx.onConfigChanged && ctx.onConfigChanged(k));
-      body.querySelector('#cfg-blacklistMethod').addEventListener('change', (e) => {
-        persistPartial({ blacklistMethod: e.target.value });
-        ctx.onConfigChanged && ctx.onConfigChanged(['blacklistMethod']);
-      });
-      const blTa = body.querySelector('#cfg-blacklist');
-      const updateCount = () => {
-        const arr = blTa.value.split(/[,，\n]+/).map(s => s.trim()).filter(Boolean);
-        body.querySelector('#bl-count-label').textContent = `当前词表共 ${arr.length} 项`;
-      };
-      updateCount();
-      blTa.addEventListener('input', updateCount);
-      blTa.addEventListener('change', () => {
-        persistPartial({ blacklist: blTa.value });
-        ctx.onConfigChanged && ctx.onConfigChanged(['blacklist']);
-      });
-      body.querySelector('#reset-bl-btn').addEventListener('click', async () => {
-        const ok = await confirmDialog({ title: '恢复默认黑名单？', message: '你自定义的黑名单词表会被重置为内置默认词表。', confirmText: '恢复默认' });
-        if (!ok) return;
-        blTa.value = state.defaults.blacklist || '';
-        updateCount();
-        persistPartial({ blacklist: blTa.value });
-        ctx.onConfigChanged && ctx.onConfigChanged(['blacklist']);
-        toast('已恢复默认黑名单', 'success');
-      });
-    }
-
     else if (active === 'data') {
       body.innerHTML = `
         <h4 class="settings-page-title">数据与备份</h4>
@@ -325,7 +266,7 @@ export function openSettingsModal(initialTab = 'general', ctx) {
             <button class="btn btn-outline btn-sm" type="button" id="btn-open-datadir">${icon('folder-open', 13)}在文件资源管理器中打开</button>
           </div>
           <ul class="evidence-list mt-12">
-            <li><code>config.json</code>：你的偏好设置、黑名单与代理配置（仅保存在本机）。</li>
+            <li><code>config.json</code>：偏好设置与代理配置（仅保存在本机）。</li>
             <li><code>cache/hash_cache.json</code>：已计算过的模型 SHA-256 与 AutoV3 缓存（按文件大小与修改时间自动失效）。</li>
             <li><code>cache/http/</code>：CivitAI / 镜像 / Arc En Ciel 返回的模型卡片 JSON 缓存。</li>
             <li><code>cache/images/</code>：在线封面与作者头像缓存，断网时也可离线浏览已查询过的卡片。</li>
@@ -336,7 +277,7 @@ export function openSettingsModal(initialTab = 'general', ctx) {
 
         <div class="pref-group">
           <div class="pref-row">
-            <div><div class="pref-label">导出偏好设置</div><div class="pref-desc">把当前配置（含黑名单、触发词阈值、镜像地址）导出为 JSON 备份。</div></div>
+            <div><div class="pref-label">导出偏好设置</div><div class="pref-desc">把当前偏好设置导出为 JSON 备份。</div></div>
             <div class="pref-control"><button class="btn btn-outline btn-sm" type="button" id="btn-export-settings">${icon('download', 13)}导出 JSON</button></div>
           </div>
           <div class="pref-row">
@@ -362,7 +303,7 @@ export function openSettingsModal(initialTab = 'general', ctx) {
         </div>
 
         <div class="tiny tertiary" style="line-height:1.6;">
-          LoRA Lens・透镜 v1.0.1 · Windows 本地 LoRA / DoRA 元数据透视、内嵌训练参数分析与提示词管理工作台。
+          LoRA Lens・透镜 v1.0.2 · Windows 本地 LoRA / DoRA 元数据与权重分析工具
         </div>
       `;
 

@@ -697,14 +697,14 @@ def lookup_online(
             "ok": False,
             "not_found": True,
             "network_error": False,
-            "error": "CivitAI 未收录该文件哈希（部分备用源同时存在连接异常），可尝试下方「按名称搜索」或「粘贴链接」手动匹配。",
+            "error": "未收录当前文件哈希（部分源连接异常）",
             "attempts": errors,
         }
     return {
         "ok": False,
         "not_found": True,
         "network_error": False,
-        "error": "CivitAI 上未收录此文件哈希。请求已正常送达服务器，未收录通常是因为模型重新保存过、权重经过合并/量化或为本地自训模型；可用下方「按名称搜索」或「粘贴链接」获取资料。",
+        "error": "未收录当前文件哈希",
         "attempts": [],
     }
 

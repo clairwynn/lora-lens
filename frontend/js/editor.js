@@ -1,7 +1,7 @@
 // 元数据编辑器：表格编辑 + 高亮 JSON 源码双模式、嵌套 JSON 弹窗编辑、安全写回与 .bak 还原
 
 import { icon } from './icons.js';
-import { escapeHtml, escapeAttr, toast, openModal, confirmDialog, copyText, highlightJson } from './ui.js';
+import { escapeHtml, escapeAttr, toast, openModal, confirmDialog, copyText, highlightJson, openDropdownMenu } from './ui.js';
 import { api } from './api.js';
 import { state, dirtyKeys, sortedMetaObject, buildEditMetaFromInfo } from './state.js';
 
@@ -81,63 +81,48 @@ export function renderMetaEditor(container, item, ctx) {
       }
     });
   }
+  const nonStrCount = Object.values(item.savedMeta || {}).filter(v => v !== undefined && typeof v !== 'string').length;
+
   container.innerHTML = `
-    ${info.read_only ? `
-      <div class="tiny muted mb-8" style="display:flex;gap:6px;align-items:center;">${icon('info', 12)}<span>${escapeHtml(info.format_note || '只读格式不支持写回，可浏览与复制键值。')}</span></div>
+    ${info.read_only && info.format_note ? `
+      <div class="tiny muted mb-8">${escapeHtml(info.format_note)}</div>
     ` : ''}
+    ${nonStrCount ? `<div class="tiny muted mb-8">有 ${nonStrCount} 个非字符串字段值，保存时会自动转为字符串。</div>` : ''}
 
     <div class="card">
-      <div class="editor-toolbar">
+      <div class="editor-toolbar meta-editor-toolbar-compact">
         <div class="editor-toolbar-left">
           <div class="segmented seg-sm">
             <button class="seg-btn ${item.editorMode === 'table' ? 'active' : ''}" type="button" data-mode="table">键值</button>
             <button class="seg-btn ${item.editorMode === 'tree' ? 'active' : ''}" type="button" data-mode="tree">树形</button>
-            <button class="seg-btn ${item.editorMode === 'json' ? 'active' : ''}" type="button" data-mode="json">JSON 源码</button>
+            <button class="seg-btn ${item.editorMode === 'json' ? 'active' : ''}" type="button" data-mode="json">JSON</button>
           </div>
           ${item.editorMode !== 'json' ? `
-            <div class="search-box">
+            <div class="search-box meta-editor-search">
               <span class="search-icon">${icon('search', 13)}</span>
-              <input type="text" id="meta-search-input" class="input input-sm" placeholder="${item.editorMode === 'tree' ? '搜索节点键名或内容…' : '搜索键名、中文说明或内容…'}" value="${escapeAttr(item.metaSearch)}" autocomplete="off">
+              <input type="text" id="meta-search-input" class="input input-sm" placeholder="${item.editorMode === 'tree' ? '搜索节点…' : '搜索键名或内容…'}" value="${escapeAttr(item.metaSearch)}" autocomplete="off">
             </div>
-            ${item.editorMode === 'table' && !info.read_only ? `<button class="btn btn-secondary btn-sm" type="button" id="btn-add-meta-field">${icon('plus', 13)}新增字段</button>` : ''}
           ` : `
             <button class="btn btn-secondary btn-sm" type="button" id="btn-format-json">${icon('wand', 13)}格式化</button>
-            <button class="btn ${item.jsonWrap !== false ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" id="btn-toggle-json-wrap" title="开启或关闭长行自动换行">自动换行</button>
-            <button class="btn btn-outline btn-sm" type="button" id="btn-copy-json">${icon('copy', 13)}复制</button>
+            <button class="btn btn-secondary btn-sm" type="button" id="btn-toggle-json-wrap" title="自动换行">换行</button>
             <span id="json-valid-badge"></span>
           `}
         </div>
         <div class="editor-toolbar-right">
-          <span class="small muted" id="meta-count-text"></span>
-          <button class="btn btn-ghost btn-sm" type="button" id="btn-revert-meta" title="放弃未保存的修改，恢复到文件当前内容">${icon('undo', 13)}撤销改动</button>
+          <span class="tiny tertiary" id="meta-count-text"></span>
+          ${!info.read_only ? `
+            ${item.editorMode !== 'json' ? `<button class="btn btn-secondary btn-sm" type="button" id="btn-add-meta-field">${icon('plus', 13)}新增字段</button>` : ''}
+            <button class="btn btn-ghost btn-sm" type="button" id="btn-revert-meta" title="放弃未保存的修改">${icon('undo', 13)}撤销</button>
+            <button class="btn btn-primary btn-sm" type="button" id="btn-save-meta">${icon('save', 13)}<span id="save-btn-label">保存</span></button>
+          ` : `<button class="btn btn-outline btn-sm" type="button" id="btn-copy-readonly-json">${icon('copy', 13)}复制 JSON</button>`}
+          <button class="btn btn-ghost btn-sm btn-icon" type="button" id="btn-meta-more" title="更多操作" aria-label="元数据更多操作">${icon('more', 16)}</button>
         </div>
       </div>
 
       <div id="editor-body-area"></div>
       <div id="json-error-line" class="tiny mt-8" style="color:var(--red);display:none;"></div>
-
-      ${!info.read_only ? `
-        <div class="editor-savebar">
-          <div class="flex wrap gap-12">
-            <div class="segmented seg-sm" id="save-mode-seg">
-              <button type="button" class="seg-btn active" data-savemode="inplace">原位写回</button>
-              <button type="button" class="seg-btn" data-savemode="save_as">另存为新文件</button>
-            </div>
-            <label class="switch-inline" id="lbl-backup-toggle" title="写入前在原文件旁生成 文件名.bak 备份">
-              <span class="switch"><input type="checkbox" id="chk-backup" ${state.config.autoBackup !== false ? 'checked' : ''}><span class="switch-slider"></span></span>
-              备份原文件 (.bak)
-            </label>
-          </div>
-          <div class="flex wrap gap-8">
-            <button class="btn btn-ghost btn-sm" type="button" id="btn-restore-bak" title="用同目录下的 .bak 备份覆盖还原当前模型">${icon('undo', 13)}从 .bak 还原</button>
-            <button class="btn btn-primary" type="button" id="btn-save-meta">${icon('save', 14)}<span id="save-btn-label">保存元数据</span></button>
-          </div>
-        </div>
-      ` : ''}
     </div>
   `;
-
-  let saveMode = 'inplace';
 
   function updateHeaderStatus() {
     const changed = dirtyKeys(item);
@@ -146,11 +131,10 @@ export function renderMetaEditor(container, item, ctx) {
     countEl.innerHTML = `共 ${totalKeys} 个键 ${changed.length ? `<span class="badge badge-orange ml-8" style="margin-left:8px;">${changed.length} 处未保存</span>` : ''}`;
 
     const saveBtn = container.querySelector('#btn-save-meta');
-    const saveLabel = container.querySelector('#save-btn-label');
     if (saveBtn) {
       saveBtn.disabled = (item.editorMode === 'json' && !item.jsonValid) || (changed.length === 0);
-      if (saveLabel) saveLabel.textContent = saveMode === 'inplace' ? '保存元数据' : '另存为新文件…';
     }
+    if (ctx && typeof ctx.renderTopbar === 'function') ctx.renderTopbar();
   }
 
   function syncJsonToMeta(silentFail = false) {
@@ -190,7 +174,6 @@ export function renderMetaEditor(container, item, ctx) {
           <pre aria-hidden="true"><code id="json-highlight-code"></code></pre>
           <textarea id="json-editor-textarea" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">${escapeHtml(item.editorJsonText)}</textarea>
         </div>
-        <div class="tiny tertiary mt-8">提示：safetensors 官方规范要求 <code>__metadata__</code> 的所有值均为字符串。切回「键值表格」或保存时，会自动把数字/布尔/对象转为字符串（对象转为紧凑 JSON 字符串）。修改后需点击下方「保存元数据」才会写入文件。</div>
       `;
       const ta = area.querySelector('#json-editor-textarea');
       const code = area.querySelector('#json-highlight-code');
@@ -267,12 +250,9 @@ export function renderMetaEditor(container, item, ctx) {
         item.jsonWrap = item.jsonWrap === false;
         const wrapEl = area.querySelector('.code-editor-wrap');
         if (wrapEl) wrapEl.classList.toggle('wrap-lines', item.jsonWrap !== false);
-        e.currentTarget.className = `btn btn-sm ${item.jsonWrap !== false ? 'btn-primary' : 'btn-secondary'}`;
+        e.currentTarget.classList.toggle('btn-primary', item.jsonWrap !== false);
+        e.currentTarget.classList.toggle('btn-secondary', item.jsonWrap === false);
         paint();
-      });
-
-      container.querySelector('#btn-copy-json')?.addEventListener('click', () => {
-        copyText(item.editorJsonText, false, 'JSON 源码');
       });
     } else if (item.editorMode === 'tree') {
       renderTreeBody(area);
@@ -435,7 +415,7 @@ export function renderMetaEditor(container, item, ctx) {
       area.innerHTML = `
         <div class="empty-state" style="padding:30px 10px;">
           <div class="muted">该模型没有内嵌 <code>__metadata__</code> 键值。</div>
-          <div class="tiny tertiary mt-8">${info.read_only ? '只读格式不支持添加键值。' : '你可以点击上方「新增字段」手动添加训练说明，或在「在线资料」查询 CivitAI 信息。'}</div>
+          <div class="tiny tertiary mt-8">${info.read_only ? '只读格式不支持添加键值。' : ''}</div>
         </div>
       `;
       return;
@@ -447,7 +427,7 @@ export function renderMetaEditor(container, item, ctx) {
           <thead>
             <tr>
               <th class="col-key">字段键名 / 中文说明</th>
-              <th class="col-val">值（${info.read_only ? '只读' : '所有值保存为字符串'}）</th>
+              <th class="col-val" title="所有值保存为字符串">${info.read_only ? '只读' : '值'}</th>
               <th class="col-ops">操作</th>
             </tr>
           </thead>
@@ -582,76 +562,61 @@ export function renderMetaEditor(container, item, ctx) {
     else renderTableBody(area);
   });
 
-  container.querySelector('#btn-add-meta-field')?.addEventListener('click', () => {
+  const openAddFieldModal = () => {
     openModal({
       title: '新增元数据字段',
       bodyHTML: `
         <div class="mb-12">
-          <div class="small muted mb-8">字段键名（例如 ss_training_comment 或自定义说明键）</div>
-          <input class="input mono" id="new-key-input" list="suggest-keys" placeholder="输入键名…" autocomplete="off">
+          <div class="small muted mb-8">字段键名</div>
+          <input class="input mono" id="new-key-input" list="suggest-keys" placeholder="例如 ss_training_comment" autocomplete="off">
           <datalist id="suggest-keys">
             ${Object.keys(state.labels).slice(0, 40).map(k => `<option value="${escapeAttr(k)}">${escapeHtml(state.labels[k])}</option>`).join('')}
           </datalist>
         </div>
         <div>
           <div class="small muted mb-8">字段值</div>
-          <textarea class="input mono" id="new-val-input" rows="3" placeholder="输入值（保存时统一转为字符串）…"></textarea>
+          <textarea class="input mono" id="new-val-input" rows="3" placeholder="输入值"></textarea>
         </div>
       `,
-      footerHTML: `<button class="btn btn-ghost" type="button" data-x="cancel">取消</button><button class="btn btn-primary" type="button" data-x="ok">添加字段</button>`,
+      footerHTML: `<button class="btn btn-ghost" type="button" data-x="cancel">取消</button><button class="btn btn-primary" type="button" data-x="ok">添加</button>`,
       onMount: (r, close) => {
         r.querySelector('[data-x="cancel"]').addEventListener('click', () => close());
         r.querySelector('[data-x="ok"]').addEventListener('click', () => {
           const k = r.querySelector('#new-key-input').value.trim();
           const v = r.querySelector('#new-val-input').value;
           if (!k) { toast('键名不能为空', 'warn'); return; }
-          if (Object.prototype.hasOwnProperty.call(item.editMeta, k)) { toast('该键名已存在，请直接在表格中修改它的值', 'warn'); return; }
+          if (Object.prototype.hasOwnProperty.call(item.editMeta, k)) { toast('该键名已存在，请直接修改它的值', 'warn'); return; }
           item.editMeta[k] = v;
           item.metaSearch = '';
+          item.editorJsonText = JSON.stringify(sortedMetaObject(item.editMeta), null, 2);
           close();
           renderMetaEditor(container, item, ctx);
         });
       },
     });
-  });
+  };
 
-  container.querySelector('#btn-revert-meta')?.addEventListener('click', async () => {
-    const ok = await confirmDialog({ title: '撤销未保存的修改？', message: '将放弃当前所有尚未保存到磁盘的编辑内容，恢复到文件当前的元数据。', confirmText: '放弃修改', danger: true });
+  const doRevertMeta = async () => {
+    const ok = await confirmDialog({ title: '撤销未保存的修改？', message: '将放弃当前尚未保存的编辑内容。', confirmText: '撤销', danger: true });
     if (!ok) return;
     item.editMeta = { ...item.savedMeta };
-    item.editorJsonText = JSON.stringify(item.editMeta, null, 2);
+    item.editorJsonText = JSON.stringify(sortedMetaObject(item.editMeta), null, 2);
     item.metaSearch = '';
     renderMetaEditor(container, item, ctx);
-    toast('已恢复到文件当前元数据', 'info');
-  });
+  };
 
-  container.querySelectorAll('[data-savemode]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      saveMode = btn.getAttribute('data-savemode');
-      container.querySelectorAll('[data-savemode]').forEach(b => b.classList.toggle('active', b === btn));
-      const lbl = container.querySelector('#lbl-backup-toggle');
-      if (lbl) lbl.style.opacity = saveMode === 'inplace' ? '1' : '0.42';
-      updateHeaderStatus();
-    });
-  });
-
-  container.querySelector('#chk-backup')?.addEventListener('change', (e) => {
-    state.config.autoBackup = e.target.checked;
-    api('config/update', { partial: { autoBackup: state.config.autoBackup } }).catch(() => {});
-  });
-
-  container.querySelector('#btn-save-meta')?.addEventListener('click', async () => {
+  const doSaveMeta = async (mode = 'inplace') => {
     if (item.info && item.info.metadata_slim) {
       const okFull = await ensureFullMeta(item);
       if (!okFull) return;
     }
     if (item.editorMode === 'json' && !syncJsonToMeta(false)) return;
     const saveBtn = container.querySelector('#btn-save-meta');
-    saveBtn.disabled = true;
+    if (saveBtn) saveBtn.disabled = true;
     const justSaved = { ...item.editMeta };
+    const backup = state.config.autoBackup !== false;
     try {
-      if (saveMode === 'inplace') {
-        const backup = container.querySelector('#chk-backup').checked;
+      if (mode === 'inplace') {
         const res = await api('metadata/save', {
           path: info.path,
           metadata: justSaved,
@@ -661,7 +626,6 @@ export function renderMetaEditor(container, item, ctx) {
         });
         if (res.ok === false) throw new Error(res.error || '保存失败');
         ctx.applyFreshInfo(item, res.fresh);
-        // 写回的是全量元数据，回填保持完整视图，避免被 slim 响应省略
         if (item.info) {
           item.info.raw_metadata = { ...justSaved };
           item.info.metadata_slim = false;
@@ -671,16 +635,16 @@ export function renderMetaEditor(container, item, ctx) {
           item.editMeta = { ...justSaved };
         }
         renderMetaEditor(container, item, ctx);
-        toast('元数据已安全写入并校验', 'success', 3800, backup && res.saved && res.saved.backup_path ? `原文件已备份：${res.saved.backup_path}` : '权重数据完整无损');
+        if (ctx.renderSubbarRight) ctx.renderSubbarRight();
+        toast('已保存', 'success', 2600, backup && res.saved && res.saved.backup_path ? '已生成 .bak 备份' : '');
       } else {
-        // 另存为新文件：先询问目标路径
         let dest = '';
         const d = await api('dialog', {
           kind: 'pick_save',
           options: { directory: dirName(info.path), default_name: info.name, format: 'safetensors' },
         });
         if (d.native_unavailable) {
-          dest = await askPathModal('选择另存为的文件路径', `${dirName(info.path)}\\${info.stem}_edited${info.ext}`);
+          dest = await askPathModal('另存为新文件', `${dirName(info.path)}\\${info.stem}_edited${info.ext}`);
         } else {
           dest = (d.paths && d.paths[0]) || '';
         }
@@ -694,21 +658,20 @@ export function renderMetaEditor(container, item, ctx) {
           overwrite: true,
         });
         if (res.ok === false) throw new Error(res.error || '另存失败');
-        toast('已另存为新模型文件（原文件未改动）', 'success', 4000, res.fresh ? res.fresh.path : dest);
+        toast('已另存为新模型文件', 'success', 3200);
         if (res.fresh) await ctx.enqueueImportedPaths([res.fresh.path], false, true);
-        renderMetaEditor(container, item, ctx);
       }
     } catch (e) {
       toast(`写入失败：${e.message}`, 'error', 5200);
       updateHeaderStatus();
     }
-  });
+  };
 
-  container.querySelector('#btn-restore-bak')?.addEventListener('click', async () => {
+  const doRestoreBak = async () => {
     const ok = await confirmDialog({
       title: '从 .bak 备份还原？',
-      message: `将使用备份文件 <span class="mono small">${escapeHtml(info.name)}.bak</span> 覆盖还原当前模型文件，当前磁盘上的改动会被替换。`,
-      confirmText: '确认还原',
+      message: `将用 <span class="mono small">${escapeHtml(info.name)}.bak</span> 覆盖当前文件。`,
+      confirmText: '还原',
       danger: true,
     });
     if (!ok) return;
@@ -716,16 +679,51 @@ export function renderMetaEditor(container, item, ctx) {
       const res = await api('metadata/restore-bak', { path: info.path });
       if (res.ok === false) throw new Error(res.error || '还原失败');
       ctx.applyFreshInfo(item, res.fresh);
-      if (item.info && item.info.metadata_slim) {
-        await ensureFullMeta(item, true);
-      } else if (item.info) {
-        await ensureFullMeta(item, true);
-      }
+      await ensureFullMeta(item, true);
       renderMetaEditor(container, item, ctx);
-      toast('已从 .bak 备份成功还原', 'success');
+      toast('已从 .bak 还原', 'success');
     } catch (e) {
       toast(`还原失败：${e.message}`, 'error', 4500);
     }
+  };
+
+  const copyCurrentJson = () => {
+    let text = item.editorJsonText;
+    if (item.editorMode !== 'json' || !text) {
+      try { text = JSON.stringify(sortedMetaObject(item.editMeta), null, 2); } catch (_) {}
+    }
+    if (text) copyText(text, false, 'JSON');
+  };
+
+  container.querySelector('#btn-add-meta-field')?.addEventListener('click', openAddFieldModal);
+  container.querySelector('#btn-revert-meta')?.addEventListener('click', doRevertMeta);
+  container.querySelector('#btn-save-meta')?.addEventListener('click', () => doSaveMeta('inplace'));
+  container.querySelector('#btn-copy-readonly-json')?.addEventListener('click', copyCurrentJson);
+
+  container.querySelector('#btn-meta-more')?.addEventListener('click', (e) => {
+    const items = [];
+    if (item.editorMode === 'json') {
+      items.push({ label: '格式化 JSON', icon: 'wand', onClick: () => container.querySelector('#btn-format-json')?.click() });
+    }
+    items.push({ label: '复制 JSON', icon: 'copy', onClick: copyCurrentJson });
+    if (!info.read_only) {
+      if (item.editorMode === 'json') {
+        items.push({ label: '新增字段', icon: 'plus', onClick: openAddFieldModal });
+      }
+      items.push({ label: '另存为新文件…', icon: 'save', onClick: () => doSaveMeta('save_as') });
+      items.push({
+        label: state.config.autoBackup !== false ? '✓ 写入前备份 (.bak)' : '写入前备份 (.bak)',
+        icon: 'box',
+        onClick: () => {
+          state.config.autoBackup = !(state.config.autoBackup !== false);
+          api('config/update', { partial: { autoBackup: state.config.autoBackup } }).catch(() => {});
+          toast(state.config.autoBackup ? '已开启写入前备份' : '已关闭写入前备份', 'info', 1800);
+        },
+      });
+      items.push({ separator: true });
+      items.push({ label: '从 .bak 还原', icon: 'undo', danger: true, onClick: doRestoreBak });
+    }
+    openDropdownMenu(e.currentTarget, items, { align: 'right' });
   });
 
   renderBody();

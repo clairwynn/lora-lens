@@ -1221,6 +1221,7 @@ def analyze_weight_energy(path: str) -> dict[str, Any]:
             "module_rms_mean": round(float(np.mean([r["rms"] for r in rms_rows])), 6) if rms_rows else None,
         },
         "top_rms": top_rms,
+        "rms_rows": rms_rows,
         "dora_scale": dora_scale,
         "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
     }

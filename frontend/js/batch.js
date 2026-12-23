@@ -111,7 +111,7 @@ export function openBatchModal(ctx) {
         <span class="tiny muted">勾选需要导出的列（CSV 使用 UTF-8 BOM 编码，Excel 打开中文不乱码）</span>
         <div class="flex gap-8">
           <button class="btn btn-ghost btn-sm" type="button" id="exp-select-all">全选</button>
-          <button class="btn btn-ghost btn-sm" type="button" id="exp-select-rec">推荐列</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="exp-select-rec">常用列</button>
         </div>
       </div>
       <div class="export-col-grid" id="export-cols-grid">

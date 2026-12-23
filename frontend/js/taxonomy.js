@@ -122,7 +122,8 @@ export function baseHashQuickBtnHtml(item, idAttr) {
   const tip = cand.ok
     ? `按训练底模哈希 ${cand.hash.slice(0, 12)}… 反查 Checkpoint 全名（点击才联网，优先读本地缓存）`
     : cand.reason;
-  return `<button type="button" class="btn btn-ghost btn-sm tb-quick-lookup-btn" id="${escapeAttr(idAttr)}" ${cand.ok ? '' : 'disabled'} style="font-size:11px;padding:2px 8px;" title="${escapeAttr(tip)}">${icon('search', 11)}反查底模名称</button>`;
+  if (idAttr === 'btn-ov-quick-base-lookup' && !cand.ok) return '';
+  return `<button type="button" class="btn btn-ghost btn-sm tb-quick-lookup-btn" id="${escapeAttr(idAttr)}" ${cand.ok ? '' : 'disabled'} style="font-size:11px;padding:0 9px;height:22px;border-radius:999px;border:1px solid var(--border-hairline);background:var(--bg-card);color:var(--text-secondary);" title="${escapeAttr(tip)}">${icon('search', 11)}反查底模名称</button>`;
 }
 
 export function baseHashInlineResultHtml(item) {
