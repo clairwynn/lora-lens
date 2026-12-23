@@ -19,7 +19,10 @@ export function renderTagStatsPanel(container, item) {
   const view = item.tagsView;
   if (!view.sort) view.sort = 'count';
   if (!view.folder) view.folder = '*';
+  if (view.folder !== '*' && !folders.some(f => f.folder === view.folder)) view.folder = '*';
   if (!view.layout) view.layout = 'list';
+  // 清理上一次重绘可能遗留的防抖计时器，避免旧闭包在重绘后乱序执行
+  if (container._tagSearchTimer) { clearTimeout(container._tagSearchTimer); container._tagSearchTimer = null; }
 
   const hasSplitData = !!(tagsInfo.has_composite_keys && Array.isArray(tagsInfo.items_split) && tagsInfo.items_split.length);
   if (view.mode !== 'split' && view.mode !== 'raw') view.mode = hasSplitData ? 'split' : 'raw';
@@ -134,30 +137,45 @@ export function renderTagStatsPanel(container, item) {
         </div>
       `;
     }
-
-    bodyEl.querySelectorAll('[data-copy-tag]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const rawTag = btn.getAttribute('data-copy-tag') || '';
-        if (!rawTag) return;
-        copyText(rawTag, false, '标签');
-        btn.classList.add('just-copied');
-        setTimeout(() => btn.classList.remove('just-copied'), 420);
-      });
-    });
   }
 
-  // 搜索时只局部刷新 body，保留输入框焦点
+  // 事件委托：只在 body 容器绑定一次点击监听，避免每次重绘给数千个标签按钮逐个创建闭包
+  container.querySelector('#tag-stats-body')?.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('[data-copy-tag]') : null;
+    if (!btn) return;
+    const rawTag = btn.getAttribute('data-copy-tag') || '';
+    if (!rawTag) return;
+    copyText(rawTag, false, '标签');
+    btn.classList.add('just-copied');
+    setTimeout(() => btn.classList.remove('just-copied'), 420);
+  });
+
+  const flushPendingSearch = () => {
+    if (container._tagSearchTimer) {
+      clearTimeout(container._tagSearchTimer);
+      container._tagSearchTimer = null;
+      drawBody();
+    }
+  };
+
+  // 搜索加 120ms 防抖，局部刷新 body 保留输入框焦点，连续输入不卡顿
   container.querySelector('#tag-filter-search')?.addEventListener('input', (e) => {
     view.search = e.target.value;
-    drawBody();
+    if (container._tagSearchTimer) clearTimeout(container._tagSearchTimer);
+    container._tagSearchTimer = setTimeout(() => {
+      container._tagSearchTimer = null;
+      drawBody();
+    }, 120);
   });
 
   container.querySelector('#tag-folder-select')?.addEventListener('change', (e) => {
+    flushPendingSearch();
     view.folder = e.target.value || '*';
     renderTagStatsPanel(container, item);
   });
 
   container.querySelector('#tag-sort-select')?.addEventListener('change', (e) => {
+    flushPendingSearch();
     view.sort = e.target.value || 'count';
     drawBody();
   });
@@ -166,14 +184,20 @@ export function renderTagStatsPanel(container, item) {
     btn.addEventListener('click', () => {
       const m = btn.getAttribute('data-tag-mode') || 'raw';
       if (view.mode === m) return;
+      if (container._tagSearchTimer) { clearTimeout(container._tagSearchTimer); container._tagSearchTimer = null; }
       view.mode = m;
-      view.search = '';
+      // 保留当前搜索词，方便在「拆分词频 / 原始标签」之间追踪同一个标签来源
       renderTagStatsPanel(container, item);
+      if (view.search) {
+        const si = container.querySelector('#tag-filter-search');
+        if (si) { si.focus(); try { si.setSelectionRange(si.value.length, si.value.length); } catch (_) {} }
+      }
     });
   });
 
   container.querySelectorAll('[data-tag-layout]').forEach(btn => {
     btn.addEventListener('click', () => {
+      flushPendingSearch();
       view.layout = btn.getAttribute('data-tag-layout') || 'list';
       container.querySelectorAll('[data-tag-layout]').forEach(b => b.classList.toggle('active', b === btn));
       drawBody();
@@ -181,6 +205,7 @@ export function renderTagStatsPanel(container, item) {
   });
 
   container.querySelector('#btn-copy-filtered-tags')?.addEventListener('click', () => {
+    flushPendingSearch();
     const list = currentFiltered();
     if (!list.length) { toast('当前没有可复制的标签', 'info'); return; }
     copyText(list.map(t => t.tag).join(', '), false, `${list.length} 个标签`);

@@ -5,12 +5,14 @@ from __future__ import annotations
 import concurrent.futures
 import hashlib
 import html
+import ipaddress
 import io
 import json
 import os
 import re
 import threading
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -1181,6 +1183,57 @@ def test_connection(cfg_override: dict[str, Any] | None = None) -> dict[str, Any
     }
 
 
+def _configured_image_origin_ports() -> set[tuple[str, int]]:
+    """用户在设置中显式配置的图床/API 地址的 (hostname, 端口) 白名单，允许本地自部署图床同源端口。"""
+    allowed: set[tuple[str, int]] = set()
+    try:
+        cfg = load_config() or {}
+    except Exception:
+        return allowed
+    for key in ("webBaseUrl", "mirrorWebBaseUrl", "apiBaseUrl", "mirrorApiBaseUrl"):
+        val = str(cfg.get(key) or "").strip()
+        if not val:
+            continue
+        try:
+            u = urllib.parse.urlsplit(val if "://" in val else f"http://{val}")
+            h = (u.hostname or "").strip().lower()
+            if h:
+                allowed.add((h, u.port or (443 if u.scheme == "https" else 80)))
+        except Exception:
+            continue
+    return allowed
+
+
+def _check_image_target_url(url: str) -> None:
+    """封面 URL 安全校验：仅允许 http/https，拒绝内嵌凭据与内网/回环/链路本地 IP（显式配置的图床同源端口除外）。"""
+    if not isinstance(url, str) or not url.lower().startswith(("http://", "https://")):
+        raise ValueError("非法的图片地址")
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").strip().lower()
+        port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    except Exception as exc:
+        raise ValueError("图片地址解析失败") from exc
+    if not host:
+        raise ValueError("图片地址缺少主机名")
+    if "@" in (parsed.netloc or ""):
+        raise ValueError("图片地址不允许包含内嵌用户名密码")
+    if host.endswith((".local", ".internal", ".lan")) or host == "localhost":
+        raise ValueError("不允许通过图片代理访问本机内部主机名")
+    bare_ip = host.strip("[]")
+    try:
+        ip_obj = ipaddress.ip_address(bare_ip)
+    except ValueError:
+        ip_obj = None
+    if ip_obj is not None:
+        non_public = (
+            ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local
+            or ip_obj.is_unspecified or ip_obj.is_reserved or ip_obj.is_multicast
+        )
+        if non_public and (bare_ip, port) not in _configured_image_origin_ports():
+            raise ValueError("图片代理不允许访问未配置的内网或回环 IP 地址")
+
+
 def _cdn_variant_url(url: str, max_side: int) -> str:
     """缩略图场景优先请求 CivitAI CDN 标准 width=450 预缩略图，避免把数 MB 的 original=true 原图拉下来再缩小。"""
     if max_side > 0 and max_side <= 480 and "image.civitai.com" in url and "/original=true/" in url:
@@ -1201,6 +1254,9 @@ def _fetch_image_raw(maker, url: str) -> bytes:
             },
         )
         resp.raise_for_status()
+        final_url_obj = getattr(resp, "url", None)
+        if final_url_obj is not None:
+            _check_image_target_url(str(final_url_obj))
         data = resp.content or b""
         if len(data) < 32:
             raise ValueError("图片响应为空或过小")
@@ -1230,8 +1286,7 @@ def _get_image_cache_lock(key_hash: str) -> threading.Lock:
 
 def get_online_image_bytes(url: str, max_side: int = 0) -> tuple[bytes, str]:
     """获取在线封面图片：本地缓存优先；未缓存时走「当前代理 → 直连兜底」多路下载，缩略图优先拉 CDN 小图并校验图片完整性。"""
-    if not url.startswith(("http://", "https://")):
-        raise ValueError("非法的图片地址")
+    _check_image_target_url(url)
 
     cfg = load_config()
     low = url.split("?")[0].lower()

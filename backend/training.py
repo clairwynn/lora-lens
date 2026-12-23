@@ -28,7 +28,7 @@ GROUPS_ORDER = [
     ("optim", "学习率与优化器"),
     ("steps", "步数、批次与精度"),
     ("dataset", "分辨率、分桶与数据集"),
-    ("tags", "标签与正则化策略"),
+    ("tags", "标注策略与图像增广"),
     ("noise", "噪声与损失细节"),
     ("other", "其它内嵌字段"),
 ]
@@ -1121,7 +1121,7 @@ def build_checkup(
             "key": "alpha_ratio", "label": "Alpha ÷ Dim 缩放比",
             "value_text": "未完整记录",
             "badge_text": "信息缺失", "tone": "gray",
-            "note": "文件内嵌与旁车配置未同时给出 Alpha 和 Dim（不擅自填入默认 Alpha）。",
+            "note": "内嵌未同时给出 Alpha 和 Dim（不擅自填入默认 Alpha）。",
         })
 
     # 2. 学习率
@@ -1171,7 +1171,7 @@ def build_checkup(
             "key": "lr_check", "label": "学习率检查",
             "value_text": "未记录",
             "badge_text": "未记录", "tone": "gray",
-            "note": "内嵌元数据与旁车配置中均未找到学习率记录，可在上方关联训练配置文件补齐。",
+            "note": "内嵌元数据中未找到学习率记录。",
         })
 
     # 3. Rank / Dim
@@ -1236,7 +1236,7 @@ def build_checkup(
             "key": "steps_check", "label": "训练步数",
             "value_text": "未记录",
             "badge_text": "未记录", "tone": "gray",
-            "note": "未找到步数或轮数记录，可关联旁车训练配置补全。",
+            "note": "内嵌未找到步数或轮数记录。",
         })
 
     # 5. 有效批次（辅助项）

@@ -39,7 +39,6 @@ from .local_files import (
     MODEL_EXTS,
     export_summary,
     find_companion_image,
-    read_txt_for_model,
     scan_folder,
     write_txt_for_model,
 )
@@ -138,7 +137,6 @@ def _slim_for_client(full: dict[str, Any]) -> dict[str, Any]:
 def _attach_dynamic(full: dict[str, Any], path: str, ann: dict[str, Any], cached_online: dict[str, Any] | None) -> dict[str, Any]:
     """基于静态解析结果挂载实时易变信息（特调训练基底、用途分类、伴随文件、标注）。"""
     analysis = dict(full.get("analysis") or {})
-    cfg_hints = full.get("_cfg_hints") or {}
     cached_hashes = full.get("cached_hashes")
     own_sha = (cached_hashes or {}).get("sha256") or ""
     ext = full.get("ext") or ""
@@ -147,7 +145,7 @@ def _attach_dynamic(full: dict[str, Any], path: str, ann: dict[str, Any], cached
     tb_name, tb_info = resolve_train_base(
         raw_meta=full.get("raw_metadata") or {},
         parsed_meta=(full.get("parsed_metadata") or {}) if ext == ".safetensors" else {},
-        config_hints=cfg_hints if ext == ".safetensors" else {},
+        config_hints={},
         file_path=path,
         arch_family=analysis.get("arch_family") or analysis.get("base_arch_family") or "",
         manual_train_base=ann.get("train_base") or "",
@@ -169,7 +167,6 @@ def _attach_dynamic(full: dict[str, Any], path: str, ann: dict[str, Any], cached
     analysis["category_reason"] = cat_info["category_reason"]
 
     image_path = find_companion_image(path)
-    txt_info = read_txt_for_model(path)
     image_mtime = 0
     if image_path:
         try:
@@ -185,9 +182,10 @@ def _attach_dynamic(full: dict[str, Any], path: str, ann: dict[str, Any], cached
     out["companions"] = {
         "image_path": image_path,
         "image_mtime": image_mtime,
-        "txt_path": txt_info["txt_path"],
-        "txt_exists": txt_info["txt_exists"],
-        "txt_content": txt_info["txt_content"],
+        # 单文件原则：不读取同名旁车 .txt，仅保留空字段兼容旧接口契约
+        "txt_path": "",
+        "txt_exists": False,
+        "txt_content": "",
     }
     out["cached_online"] = cached_online
     out["annotation"] = ann
@@ -403,6 +401,7 @@ _QUEUE_MEM: dict[str, Any] = {
     "cache_ops": 0, "last_flush": 0.0,
 }
 _INSPECT_CACHE_MAX = 3000
+_INSPECT_CACHE_SCHEMA = 2  # v1.0.4：纯内嵌训练基底 + 不读旁车 .txt + 新标签拆分规则
 _QUEUE_SAVE_DEBOUNCE_SEC = 5.0
 
 
@@ -597,6 +596,8 @@ def _lookup_inspect_cache_entry(path: str, size: int, mtime_ns: int, manual_base
         entry = _QUEUE_MEM["cache"].get(key)
         if not isinstance(entry, dict):
             return None
+        if entry.get("schema") != _INSPECT_CACHE_SCHEMA:
+            return None
         if entry.get("size") != size or entry.get("mtime_ns") != mtime_ns:
             return None
         if (entry.get("manual_base") or "") != (manual_base or ""):
@@ -607,6 +608,19 @@ def _lookup_inspect_cache_entry(path: str, size: int, mtime_ns: int, manual_base
         return dict(info)
 
 
+def _invalidate_inspect_cache_entry(path: str) -> None:
+    if not path:
+        return
+    with _QUEUE_LOCK:
+        _ensure_queue_loaded_locked()
+        key = os.path.normcase(os.path.abspath(path))
+        if key in _QUEUE_MEM["cache"]:
+            _QUEUE_MEM["cache"].pop(key, None)
+            _QUEUE_MEM["cache_dirty"] = True
+            _QUEUE_MEM["cache_ops"] += 1
+            _flush_queue_caches_locked(force=False)
+
+
 def _store_inspect_cache_entry(path: str, size: int, mtime_ns: int, slim_info: dict[str, Any], manual_base: str = "") -> None:
     with _QUEUE_LOCK:
         _ensure_queue_loaded_locked()
@@ -614,7 +628,7 @@ def _store_inspect_cache_entry(path: str, size: int, mtime_ns: int, slim_info: d
         key = os.path.normcase(os.path.abspath(path))
         # 轻量剔除可能含超长数组的字段，其余保留（标签 items 保留确保词频视图完整）
         slim_store = dict(slim_info)
-        cache[key] = {"size": size, "mtime_ns": mtime_ns, "manual_base": manual_base or "", "info": slim_store, "ts": time.time()}
+        cache[key] = {"schema": _INSPECT_CACHE_SCHEMA, "size": size, "mtime_ns": mtime_ns, "manual_base": manual_base or "", "info": slim_store, "ts": time.time()}
         if len(cache) > _INSPECT_CACHE_MAX:
             oldest_keys = sorted(cache.keys(), key=lambda k: cache[k].get("ts") or 0)[: len(cache) - _INSPECT_CACHE_MAX]
             for k in oldest_keys:
@@ -681,7 +695,6 @@ def compute_file_hashes(path: str, force: bool = False) -> dict[str, Any]:
 def get_companions(path: str) -> dict[str, Any]:
     path = os.path.abspath(path)
     image_path = find_companion_image(path)
-    txt_info = read_txt_for_model(path)
     image_mtime = 0
     if image_path:
         try:
@@ -692,9 +705,9 @@ def get_companions(path: str) -> dict[str, Any]:
         "ok": True,
         "image_path": image_path,
         "image_mtime": image_mtime,
-        "txt_path": txt_info["txt_path"],
-        "txt_exists": txt_info["txt_exists"],
-        "txt_content": txt_info["txt_content"],
+        "txt_path": "",
+        "txt_exists": False,
+        "txt_content": "",
         "mtime": int(time.time() * 1000),
     }
 
@@ -734,6 +747,7 @@ def batch_metadata_action(
                 raise ValueError("未知的批量操作类型")
 
             res = save_metadata(p, cur, mode="inplace", backup=backup)
+            _invalidate_inspect_cache_entry(p)
             ok_count += 1
             results.append({"path": p, "ok": True, "out_path": res["path"], "backup_path": res.get("backup_path")})
         except Exception as e:
@@ -950,6 +964,8 @@ def dispatch_api(action: str, body: dict[str, Any]) -> dict[str, Any]:
             backup=body.get("backup"),
             overwrite=bool(body.get("overwrite", False)),
         )
+        _invalidate_inspect_cache_entry(body.get("path") or "")
+        _invalidate_inspect_cache_entry(res["path"])
         # 返回保存后的最新本地解析结果，便于前端无缝刷新
         fresh = inspect_file(res["path"])
         return {"ok": True, "saved": res, "fresh": fresh}
@@ -963,6 +979,7 @@ def dispatch_api(action: str, body: dict[str, Any]) -> dict[str, Any]:
     if action == "metadata/restore-bak":
         bak = body.get("backup_path") or (str(body.get("path") or "") + ".bak")
         res = restore_backup(bak)
+        _invalidate_inspect_cache_entry(res["path"])
         fresh = inspect_file(res["path"])
         return {"ok": True, **res, "fresh": fresh}
 

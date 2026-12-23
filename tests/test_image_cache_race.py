@@ -45,6 +45,8 @@ def test_concurrent_image_cache_no_race_and_single_download(isolated_image_env):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     t = threading.Thread(target=srv.serve_forever, daemon=True)
     t.start()
+    from backend.config import update_config
+    update_config({"webBaseUrl": f"http://127.0.0.1:{srv.server_address[1]}"})
     url = f"http://127.0.0.1:{srv.server_address[1]}/img/cover_test.png"
 
     try:

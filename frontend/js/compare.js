@@ -533,13 +533,13 @@ function renderColsToDom(cols) {
       }
     }
     const avgPct = pairs ? Math.round(simSum * 100 / pairs) : 0;
-    overlapText = `触发词两两平均重合度 ${avgPct}%`;
+    overlapText = `触发词重合度 ${avgPct}%`;
   } else if (nonEmptyTw.length === 1) {
     overlapText = '仅 1 列有触发词数据';
   }
 
   if (sumBar) {
-    sumBar.innerHTML = `<span class="cmp-sum-text">${cols.length} 列${(overlapText && nonEmptyTw.length >= 2) ? ` · ${escapeHtml(overlapText.replace('两两平均', ''))}` : ''}</span>`;
+    sumBar.innerHTML = `<span class="cmp-sum-text">${cols.length} 列${(overlapText && nonEmptyTw.length >= 2) ? ` · ${escapeHtml(overlapText)}` : ''}</span>`;
   }
 
   // ---- 构建分组与行 ----
@@ -690,7 +690,7 @@ function renderColsToDom(cols) {
   // 参考区间体检分节已移除：对比表仅呈现客观参数与结构数值。
 
   // 4. 触发词与标签
-  const secTrig = { title: overlapText ? `触发词与标签（${overlapText}）` : '触发词与标签', rows: [] };
+  const secTrig = { title: '触发词与标签', rows: [] };
   // 多列重叠触发词统计（>=2 列共有）
   const twColMap = new Map(); // lower -> {count, display, setCols}
   twLists.forEach((tw, ci) => {
@@ -725,7 +725,7 @@ function renderColsToDom(cols) {
       };
     }),
   });
-  secTrig.rows.push(makeRow('官方 / 作者触发词', overlapText || null, cols.map((c, i) => {
+  secTrig.rows.push(makeRow('官方 / 作者触发词', null, cols.map((c, i) => {
     const tw = twLists[i];
     if (!tw.length) return naCell();
     const shown = tw.slice(0, 10);
@@ -736,9 +736,9 @@ function renderColsToDom(cols) {
       html: `<div class="cmp-tags-wrap">${shown.map(t => `<span class="cmp-tag-pill" data-copy-one="${escapeAttr(t)}" title="点击复制">${escapeHtml(t)}</span>`).join('')}${more > 0 ? `<span class="cmp-tag-more" title="${escapeAttr(tw.slice(10).join(', '))}">+${more}</span>` : ''}</div>`,
     };
   })));
-  secTrig.rows.push(makeRow('本地训练高频标签 Top 10', '来自 ss_tag_frequency 词频统计（不含黑名单词）', cols.map(c => {
+  secTrig.rows.push(makeRow('本地训练高频标签 Top 10', '来自内嵌 ss_tag_frequency 词频统计', cols.map(c => {
     if (c.kind !== 'local' || !c.info || !c.info.tags || !Array.isArray(c.info.tags.items)) return naCell();
-    const top = [...c.info.tags.items].filter(x => !x.blacklisted).sort((a, b) => b.count - a.count).slice(0, 10).map(x => x.tag);
+    const top = [...c.info.tags.items].sort((a, b) => b.count - a.count).slice(0, 10).map(x => x.tag);
     if (!top.length) return naCell();
     return { cmp: top.join('|'), text: top.join(', '), html: `<div class="cmp-tags-wrap">${top.map(t => `<span class="cmp-tag-pill gray" title="${escapeAttr(t)}">${escapeHtml(t)}</span>`).join('')}</div>` };
   })));

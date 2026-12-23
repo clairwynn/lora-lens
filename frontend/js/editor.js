@@ -11,10 +11,7 @@ export function ensureFullMeta(item, forceRefresh = false) {
   if (!forceRefresh && !item.info.metadata_slim) return Promise.resolve(true);
   if (item._fullMetaPromise) return item._fullMetaPromise;
 
-  const prevEdit = { ...(item.editMeta || {}) };
   const prevSaved = { ...(item.savedMeta || {}) };
-  const wasDirty = item.editorMode !== 'json' && prevEdit && Object.keys(prevSaved).some(k => String(prevEdit[k]) !== String(prevSaved[k])) ||
-    Object.keys(prevEdit).some(k => !(k in prevSaved));
 
   item._fullMetaPromise = api('files/metadata', { path: item.path }).then(r => {
     item._fullMetaPromise = null;
@@ -27,8 +24,9 @@ export function ensureFullMeta(item, forceRefresh = false) {
 
     const nextSaved = buildEditMetaFromInfo(item.info);
     const nextEdit = { ...nextSaved };
-    // 保留拉取期间用户对短字段的未保存修改
-    for (const [k, v] of Object.entries(prevEdit)) {
+    // 保留拉取期间用户对短字段的未保存修改（实时读取最新 editMeta，避免旧快照覆盖刚输入内容）
+    const liveEdit = { ...(item.editMeta || {}) };
+    for (const [k, v] of Object.entries(liveEdit)) {
       if (!Object.prototype.hasOwnProperty.call(prevSaved, k) || String(prevSaved[k]) !== String(v)) {
         nextEdit[k] = v;
       }
@@ -639,6 +637,7 @@ export function renderMetaEditor(container, item, ctx) {
         toast('已保存', 'success', 2600, backup && res.saved && res.saved.backup_path ? '已生成 .bak 备份' : '');
       } else {
         let dest = '';
+        let overwriteAllowed = false;
         const d = await api('dialog', {
           kind: 'pick_save',
           options: { directory: dirName(info.path), default_name: info.name, format: 'safetensors' },
@@ -647,16 +646,28 @@ export function renderMetaEditor(container, item, ctx) {
           dest = await askPathModal('另存为新文件', `${dirName(info.path)}\\${info.stem}_edited${info.ext}`);
         } else {
           dest = (d.paths && d.paths[0]) || '';
+          overwriteAllowed = Boolean(dest); // 原生系统保存对话框中用户已确认目标路径
         }
         if (!dest) { updateHeaderStatus(); return; }
-        const res = await api('metadata/save', {
+        const doSaveAs = (overwrite) => api('metadata/save', {
           path: info.path,
           metadata: justSaved,
           mode: 'save_as',
           dest_path: dest,
           backup: false,
-          overwrite: true,
+          overwrite,
         });
+        let res = await doSaveAs(overwriteAllowed);
+        if (res && res.ok === false && !overwriteAllowed && String(res.error || '').includes('目标文件已存在')) {
+          const confirmOverwrite = await confirmDialog({
+            title: '覆盖同名模型文件？',
+            message: `目标路径已存在文件：<span class="mono small">${escapeHtml(dest)}</span><br>覆盖后该同名文件将被替换（不会自动备份），是否继续？`,
+            confirmText: '覆盖同名文件',
+            danger: true,
+          });
+          if (!confirmOverwrite) { updateHeaderStatus(); return; }
+          res = await doSaveAs(true);
+        }
         if (res.ok === false) throw new Error(res.error || '另存失败');
         toast('已另存为新模型文件', 'success', 3200);
         if (res.fresh) await ctx.enqueueImportedPaths([res.fresh.path], false, true);

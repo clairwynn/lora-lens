@@ -44,6 +44,7 @@ export function createItemShell(path) {
       folder: '*',
       sort: 'count',
       layout: 'list',
+      mode: '',
     },
   };
 }
@@ -125,39 +126,41 @@ export function getScopedTags(item) {
   const info = item.info;
   if (!info || !info.tags || !info.tags.items) return [];
   const view = item.tagsView || { folder: '*' };
-  const srcItems = (view.mode === 'split' && Array.isArray(info.tags.items_split)) ? info.tags.items_split : info.tags.items;
+  const isSplit = view.mode === 'split' && Array.isArray(info.tags.items_split);
+  const srcItems = isSplit ? info.tags.items_split : info.tags.items;
   const foldersArr = info.tags.folders || [];
-  const threshold = Number(state.config.coverageThreshold || 80) / 100;
+  const validFolder = view.folder === '*' || foldersArr.some((f) => f.folder === view.folder) ? view.folder : '*';
 
-  if (view.folder === '*') {
+  if (validFolder === '*') {
     return srcItems.map((it) => ({
       tag: it.tag,
       count: it.count,
-      coverage: it.coverage,
+      coverage: isSplit ? null : it.coverage,
       folders: it.folders,
     }));
   }
 
   // 选定单个训练文件夹：计算该文件夹内标签次数与覆盖率
-  const folderMeta = foldersArr.find((f) => f.folder === view.folder);
+  const folderMeta = foldersArr.find((f) => f.folder === validFolder);
   const ic = folderMeta && folderMeta.img_count ? folderMeta.img_count : null;
   const out = [];
   for (const it of srcItems) {
     const pf = it.per_folder || {};
     let cnt = 0;
-    if (Object.prototype.hasOwnProperty.call(pf, view.folder)) {
-      cnt = pf[view.folder];
+    if (Object.prototype.hasOwnProperty.call(pf, validFolder)) {
+      cnt = pf[validFolder];
     } else {
-      // 目录名 basename 兼容匹配
+      // 目录名 basename 兼容匹配（两侧均取 basename）
+      const targetBase = String(validFolder).split(/[\\/]/).pop();
       for (const k of Object.keys(pf)) {
-        if (k.split(/[\\/]/).pop() === view.folder) { cnt += pf[k]; }
+        if (k.split(/[\\/]/).pop() === targetBase) { cnt += pf[k]; }
       }
     }
     if (cnt > 0) {
       out.push({
         tag: it.tag,
         count: cnt,
-        coverage: ic ? Math.min(100, Math.round((cnt / ic) * 1000) / 10) : null,
+        coverage: isSplit ? null : (ic ? Math.min(100, Math.round((cnt / ic) * 1000) / 10) : null),
         folders: 1,
       });
     }

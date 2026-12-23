@@ -67,23 +67,28 @@ def parse_tag_frequency(raw_meta: dict[str, Any], parsed_meta: dict[str, Any]) -
     return out
 
 
-_SEP_SPLIT_RE = re.compile(r"[,，、;；|。\r\n]+")
+_SEP_SPLIT_RE = re.compile(r"[,，、;；|。\r\n\t]+")
 _CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff]")
-_VALID_TOKEN_CHAR_RE = re.compile(r"[0-9A-Za-z\u3400-\u9fff]")
+# Unicode 字母或数字（排除下划线与符号/emoji），保留日文假名、韩文、西里尔文、带重音拉丁字母
+_VALID_TOKEN_CHAR_RE = re.compile(r"[^\W_]", re.UNICODE)
+# 英文/数字词元（可含重音拉丁字母与短语内常见符号），用于中英混排时合并相邻英文词为完整短语
+_EN_TOKEN_RE = re.compile(r"^[0-9A-Za-z\u00c0-\u024f][0-9A-Za-z\u00c0-\u024f_.+\-/'’]*$", re.UNICODE)
 
 
 def _clean_tag_piece(s: str) -> str:
     s = str(s or "").strip()
-    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+    pairs = {('"', '"'), ("“", "”"), ("‘", "’"), ("'", "'"), ("「", "」"), ("『", "』")}
+    if len(s) >= 2 and (s[0], s[-1]) in pairs:
         s = s[1:-1].strip()
+    s = s.strip("\"'“”‘’").strip()
     return " ".join(s.split())
 
 
 def _split_tag_tokens(tag: str) -> list[str]:
     """把复合标签词频 key 拆分为独立词元：
-    - 先按中英文逗号、顿号、分号、竖线、换行、中文句号切分（不切英文句点，保护小数与版本号）；
-    - 含汉字的片段再按空格拆分短词，无空格中文短语保留整体；
-    - 纯英文自然语言短语不按空格硬拆单词（保留完整短语），下划线保留在词元内供原格式复制；
+    - 先按中英文逗号、顿号、分号、竖线、换行、制表符、中文句号切分（不切英文句点，保护小数与版本号）；
+    - 相邻英文/数字词合并为完整自然语言短语（中英混排也不拆碎英文短语，如 "blue eyes 蓝眼睛" -> blue eyes / 蓝眼睛）；
+    - 中文、日文假名、韩文等非英文词各自独立成词元；下划线保留在词元内供原格式复制；
     - 同一原始 key 内按词元去重，并过滤纯符号碎片。
     """
     raw = str(tag or "").strip()
@@ -94,13 +99,26 @@ def _split_tag_tokens(tag: str) -> list[str]:
         cleaned = _clean_tag_piece(piece)
         if not cleaned or not _VALID_TOKEN_CHAR_RE.search(cleaned):
             continue
-        if _CJK_CHAR_RE.search(cleaned):
-            for sub in re.split(r"\s+", cleaned):
-                sub = sub.strip()
-                if sub and _VALID_TOKEN_CHAR_RE.search(sub):
-                    out.append(sub)
-        else:
-            out.append(cleaned)
+        en_buf: list[str] = []
+
+        def _flush_en() -> None:
+            if en_buf:
+                phrase = " ".join(en_buf).strip()
+                if phrase and _VALID_TOKEN_CHAR_RE.search(phrase):
+                    out.append(phrase)
+                en_buf.clear()
+
+        for tok in re.split(r"\s+", cleaned):
+            tok = tok.strip()
+            if not tok:
+                continue
+            if _EN_TOKEN_RE.match(tok):
+                en_buf.append(tok)
+            else:
+                _flush_en()
+                if _VALID_TOKEN_CHAR_RE.search(tok):
+                    out.append(tok)
+        _flush_en()
     return list(dict.fromkeys(out))
 
 
@@ -236,11 +254,8 @@ def analyze_tags(
             tag_counts[tag] = tag_counts.get(tag, 0) + cnt
             tag_folder_counts.setdefault(tag, {})[folder] = cnt
 
-    matcher, warnings = build_blacklist_matcher(
-        cfg.get("blacklist", ""),
-        cfg.get("blacklistMethod", "partial"),
-        bool(cfg.get("blacklistEnabled", True)),
-    )
+    # 标签统计不再使用黑名单过滤或生成建议提示词，只客观统计词频与覆盖率
+    warnings: list[str] = []
     threshold = float(cfg.get("coverageThreshold", 80)) / 100.0
 
     items: list[dict[str, Any]] = []
@@ -253,15 +268,13 @@ def analyze_tags(
                 # 有些 tag 在同一图被算多次? 一般不会超过 1，截断到 1.0
                 coverages.append(min(1.0, c / ic))
         max_cov = max(coverages) if coverages else None
-        is_bl = matcher(tag)
-        # 触发词候选：非黑名单 + (有覆盖率数据且最高覆盖率 >= 阈值；无覆盖率数据则暂不标候选，由频率排序补充)
-        is_candidate = (not is_bl) and (max_cov is not None and max_cov >= threshold)
+        is_candidate = max_cov is not None and max_cov >= threshold
         items.append({
             "tag": tag,
             "count": total_count,
             "coverage": round(max_cov * 100, 1) if max_cov is not None else None,
             "folders": len(per_folder),
-            "blacklisted": is_bl,
+            "blacklisted": False,
             "candidate": is_candidate,
             "per_folder": per_folder,
             "repeat_weighted_count": sum(c * folder_rep(f) for f, c in per_folder.items()),
@@ -288,32 +301,19 @@ def analyze_tags(
     items_split: list[dict[str, Any]] = []
     for tag, total_count in split_counts.items():
         per_folder = split_pf[tag]
-        coverages = []
-        for f, c in per_folder.items():
-            ic = folder_img_count(f)
-            if ic and ic > 0:
-                coverages.append(min(1.0, c / ic))
-        max_cov = max(coverages) if coverages else None
-        is_bl = matcher(tag)
+        # 拆分词元会跨多个原始 key 出现，同一图片可能被重复计数，因此不伪造图片覆盖率（恒为 None）
         items_split.append({
             "tag": tag,
             "count": total_count,
-            "coverage": round(max_cov * 100, 1) if max_cov is not None else None,
+            "coverage": None,
             "folders": len(per_folder),
-            "blacklisted": is_bl,
-            "candidate": (not is_bl) and (max_cov is not None and max_cov >= threshold),
+            "blacklisted": False,
+            "candidate": False,
             "per_folder": per_folder,
             "repeat_weighted_count": sum(c * folder_rep(f) for f, c in per_folder.items()),
         })
     items_split.sort(key=lambda x: (-x["count"], x["tag"]))
     items_split = items_split[:6000]
-
-    # 默认建议提示词（Top N 非黑名单标签；优先展示覆盖率高置信候选，其余按频次补足）
-    top_n = int(cfg.get("suggestedPromptCount", 20) or 20)
-    non_bl = [it for it in items if not it["blacklisted"]]
-    candidates_first = [it["tag"] for it in non_bl if it["candidate"]]
-    freq_fallback = [it["tag"] for it in non_bl if not it["candidate"]]
-    suggested_tags = (candidates_first + freq_fallback)[:top_n]
 
     # 文件夹列表
     folders_list = []
@@ -326,18 +326,17 @@ def analyze_tags(
             "unique_tags": len(tag_map),
         })
 
-    bl_count = sum(1 for it in items if it["blacklisted"])
     cand_count = sum(1 for it in items if it["candidate"])
 
     return {
         "has_tag_frequency": len(items) > 0,
         "total_unique_tags": len(items),
-        "blacklisted_count": bl_count,
+        "blacklisted_count": 0,
         "candidate_count": cand_count,
         "threshold": cfg.get("coverageThreshold", 80),
-        "blacklist_enabled": bool(cfg.get("blacklistEnabled", True)),
-        "suggested_tags": suggested_tags,
-        "suggested_prompt": ", ".join(suggested_tags),
+        "blacklist_enabled": False,
+        "suggested_tags": [],
+        "suggested_prompt": "",
         "items": items,
         "items_split": items_split,
         "has_composite_keys": has_composite_keys,

@@ -54,6 +54,20 @@ function buildMediaItems(item) {
   return out;
 }
 
+let _ovActiveCtx = null;
+
+function mediaNsfwKey(m, idx = 0) {
+  if (!m) return '';
+  if (m.kind === 'local') return 'local:' + String((m.rawUrl || m.url) || 'cover');
+  return 'on:' + String(m.rawUrl || m.fullUrl || m.url || idx);
+}
+
+function isMediaNsfwBlurred(item, m, idx = 0) {
+  if (!m || !(m.nsfw && state.config.nsfwBlur !== false)) return false;
+  const revealed = item._nsfwRevealedKeys || {};
+  return !revealed[mediaNsfwKey(m, idx)];
+}
+
 function mediaAreaHtml(item) {
   const items = buildMediaItems(item);
   const c = (item.info && item.info.companions) || {};
@@ -62,7 +76,7 @@ function mediaAreaHtml(item) {
   item._ovMediaIdx = idx;
   const cur = items[idx] || null;
 
-  const blurNsfw = !!(cur && cur.kind === 'online' && cur.nsfw && state.config.nsfwBlur !== false && !item._nsfwRevealed);
+  const blurNsfw = !!(cur && isMediaNsfwBlurred(item, cur, idx));
   const localCount = c.image_path ? 1 : 0;
 
   let stageInner = '';
@@ -99,7 +113,7 @@ function mediaAreaHtml(item) {
           <div class="thumb-mini ${i === idx ? 'active' : ''}" data-ov-media-idx="${i}" title="${m.kind === 'local' ? '本地预览' : `在线例图 ${m.indexInOnline + 1}`}">
             ${m.is_video
               ? `<div class="ov-thumb-video-tag">视频</div>`
-              : `<img src="${escapeAttr(m.kind === 'local' ? localImageUrl(c.image_path, 120, c.image_mtime || 0) : onlineImageUrl(m.rawUrl, 120))}" loading="lazy" style="${m.nsfw && state.config.nsfwBlur !== false && !item._nsfwRevealed ? 'filter:blur(8px);' : ''}" onerror="this.style.display='none'">`}
+              : `<img src="${escapeAttr(m.kind === 'local' ? localImageUrl(c.image_path, 120, c.image_mtime || 0) : onlineImageUrl(m.rawUrl, 120))}" loading="lazy" style="${isMediaNsfwBlurred(item, m, i) ? 'filter:blur(8px);' : ''}" onerror="this.style.display='none'">`}
             ${m.kind === 'local' ? `<span class="ov-thumb-local-tag">本地</span>` : ''}
           </div>
         `).join('')}
@@ -122,7 +136,6 @@ function bindMediaEvents(scope, item, ctx) {
       if (!Number.isFinite(idx)) return;
       item._ovMediaIdx = idx;
       item._ovMediaTouched = true;
-      item._nsfwRevealed = false;
       const wrap = scope.querySelector('#ov-media-wrap') || scope;
       wrap.innerHTML = mediaAreaHtml(item);
       bindMediaEvents(wrap, item, ctx);
@@ -134,7 +147,8 @@ function bindMediaEvents(scope, item, ctx) {
 
   scope.querySelector('#ov-nsfw-veil')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    item._nsfwRevealed = true;
+    item._nsfwRevealedKeys = item._nsfwRevealedKeys || {};
+    item._nsfwRevealedKeys[mediaNsfwKey(cur, item._ovMediaIdx)] = true;
     const wrap = scope.querySelector('#ov-media-wrap') || scope;
     wrap.innerHTML = mediaAreaHtml(item);
     bindMediaEvents(wrap, item, ctx);
@@ -143,8 +157,9 @@ function bindMediaEvents(scope, item, ctx) {
   scope.querySelector('#ov-preview-stage')?.addEventListener('click', (e) => {
     if (e.target.closest('#ov-nsfw-veil') || e.target.tagName === 'VIDEO' || e.target.closest('video')) return;
     if (!cur) return;
-    if (cur.nsfw && state.config.nsfwBlur !== false && !item._nsfwRevealed) {
-      item._nsfwRevealed = true;
+    if (isMediaNsfwBlurred(item, cur, item._ovMediaIdx)) {
+      item._nsfwRevealedKeys = item._nsfwRevealedKeys || {};
+      item._nsfwRevealedKeys[mediaNsfwKey(cur, item._ovMediaIdx)] = true;
       const wrap = scope.querySelector('#ov-media-wrap') || scope;
       wrap.innerHTML = mediaAreaHtml(item);
       bindMediaEvents(wrap, item, ctx);
@@ -176,7 +191,55 @@ export function refreshOverviewMediaDom(item) {
   bindMediaEvents(wrap, item, wrap);
 }
 
+export function renderOverviewLocalExtraDom(item) {
+  if (!item || !item.info || state.activePath !== item.path) return;
+  const box = document.getElementById('ov-local-extra');
+  if (!box || !box.isConnected) return;
+  const info = item.info || {};
+  const a = info.analysis || {};
+  const autov3 = item.hashes?.autov3 || '';
+  const sha = item.hashes?.sha256 || '';
+  const hLoading = item.hashes?.status === 'loading' && !autov3 && !sha;
+  const hError = item.hashes?.status === 'error' && !autov3 && !sha;
+  const rawMeta = info.raw_metadata || {};
+  const comment = String(a.training_comment || rawMeta['ss_training_comment'] || '').trim();
+  const hashBtnHtml = hLoading
+    ? `<span class="tiny tertiary">哈希计算中…</span>`
+    : (hError
+      ? `<button type="button" class="ov-calc-hash-btn is-error" id="ov-btn-calc-local-hash" title="${escapeAttr('哈希计算失败：' + (item.hashes?.error || '') + '，点击重试')}">哈希失败 · 重试</button>`
+      : (!autov3 && !sha ? `<button type="button" class="ov-calc-hash-btn" id="ov-btn-calc-local-hash">计算本地哈希</button>` : ''));
+  box.innerHTML = `
+    <div class="ov-local-hash-row">
+      ${autov3 ? `<button type="button" class="hash-chip mono" data-ov-local-hash="${escapeAttr(autov3)}" title="点击复制完整 AutoV3 哈希">AutoV3 <b>${escapeHtml(autov3.slice(0, 10))}</b></button>` : ''}
+      ${sha ? `<button type="button" class="hash-chip mono" data-ov-local-hash="${escapeAttr(sha)}" title="点击复制完整 SHA-256 哈希">SHA256 <b>${escapeHtml(sha.slice(0, 10))}…</b></button>` : ''}
+      ${hashBtnHtml}
+    </div>
+    ${comment ? `<div class="ov-local-comment" id="ov-local-comment" title="点击复制内嵌训练备注：${escapeAttr(comment)}">${escapeHtml(comment)}</div>` : ''}
+  `;
+  box.querySelectorAll('[data-ov-local-hash]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const v = btn.getAttribute('data-ov-local-hash') || '';
+      if (v) copyText(v, false, '哈希');
+    });
+  });
+  box.querySelector('#ov-btn-calc-local-hash')?.addEventListener('click', () => {
+    if (typeof _ovActiveCtx?.ensureHash === 'function') {
+      item.hashes = { ...(item.hashes || {}), status: 'loading', error: '' };
+      renderOverviewLocalExtraDom(item);
+      _ovActiveCtx.ensureHash(item, true).then(() => renderOverviewLocalExtraDom(item)).catch(() => renderOverviewLocalExtraDom(item));
+    }
+  });
+  box.querySelector('#ov-local-comment')?.addEventListener('click', () => {
+    if (comment) copyText(comment, false, '训练备注');
+  });
+}
+
+export function refreshOverviewLocalExtra(item) {
+  renderOverviewLocalExtraDom(item);
+}
+
 export function renderOverview(container, item, ctx) {
+  _ovActiveCtx = ctx;
   const info = item.info;
   const a = info.analysis || {};
 
@@ -245,38 +308,7 @@ export function renderOverview(container, item, ctx) {
     </div>
   `;
 
-  const renderLocalExtra = () => {
-    const box = container.querySelector('#ov-local-extra');
-    if (!box || !box.isConnected) return;
-    const autov3 = item.hashes?.autov3 || '';
-    const sha = item.hashes?.sha256 || '';
-    const hLoading = item.hashes?.status === 'loading' && !autov3 && !sha;
-    const rawMeta = info.raw_metadata || {};
-    const comment = String(a.training_comment || rawMeta['ss_training_comment'] || '').trim();
-    box.innerHTML = `
-      <div class="ov-local-hash-row">
-        ${autov3 ? `<button type="button" class="hash-chip mono" data-ov-local-hash="${escapeAttr(autov3)}" title="点击复制完整 AutoV3 哈希">AutoV3 <b>${escapeHtml(autov3.slice(0, 10))}</b></button>` : ''}
-        ${sha ? `<button type="button" class="hash-chip mono" data-ov-local-hash="${escapeAttr(sha)}" title="点击复制完整 SHA-256 哈希">SHA256 <b>${escapeHtml(sha.slice(0, 10))}…</b></button>` : ''}
-        ${hLoading ? `<span class="tiny tertiary">哈希计算中…</span>` : (!autov3 && !sha ? `<button type="button" class="ov-calc-hash-btn" id="ov-btn-calc-local-hash">计算本地哈希</button>` : '')}
-      </div>
-      ${comment ? `<div class="ov-local-comment" id="ov-local-comment" title="点击复制内嵌训练备注：${escapeAttr(comment)}">${escapeHtml(comment)}</div>` : ''}
-    `;
-    box.querySelectorAll('[data-ov-local-hash]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const v = btn.getAttribute('data-ov-local-hash') || '';
-        if (v) copyText(v, false, '哈希');
-      });
-    });
-    box.querySelector('#ov-btn-calc-local-hash')?.addEventListener('click', () => {
-      if (typeof ctx.ensureHash === 'function') {
-        ctx.ensureHash(item, true).then(() => renderLocalExtra()).catch(() => {});
-      }
-    });
-    box.querySelector('#ov-local-comment')?.addEventListener('click', () => {
-      if (comment) copyText(comment, false, '训练备注');
-    });
-  };
-  renderLocalExtra();
+  renderOverviewLocalExtraDom(item);
 
   const wrap = container.querySelector('#ov-media-wrap');
   bindMediaEvents(wrap, item, ctx);

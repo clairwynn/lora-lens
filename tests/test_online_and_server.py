@@ -163,6 +163,7 @@ def test_online_image_caching(isolated_data):
 
     cfg = cfg_mod.load_config()
     cfg["proxyMode"] = "direct"
+    cfg["webBaseUrl"] = f"http://127.0.0.1:{port}"
     cfg_mod.save_config(cfg)
 
     url = f"http://127.0.0.1:{port}/static/cover.jpg"

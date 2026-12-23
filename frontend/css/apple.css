@@ -3075,6 +3075,7 @@ details.tr-group-details:not([open]) > .tr-group-body { display: none !important
 
 
 /* ---------- v1.0.3 精修补丁：毛玻璃铺底、下拉不裁字、分组箭头同行、标签无空列、数值紧跟标签 ---------- */
+.ov-calc-hash-btn.is-error { color: var(--danger, #d70015); border-color: rgba(255, 59, 48, 0.28); background: rgba(255, 59, 48, 0.06); }
 .ov-preview-stage { position: relative; overflow: hidden; }
 .ov-preview-blur-bg {
   position: absolute !important; inset: -20px !important; z-index: 0 !important;

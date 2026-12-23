@@ -52,6 +52,8 @@ class LensHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -68,6 +70,7 @@ class LensHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
         if extra_headers:
             for k, v in extra_headers.items():
                 self.send_header(k, v)
@@ -96,6 +99,36 @@ class LensHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
         return False
+
+    def _origin_host_port_ok(self, url_str: str) -> bool:
+        try:
+            u = urllib.parse.urlsplit(url_str)
+            if u.scheme != "http":
+                return False
+            host = (u.hostname or "").lower()
+            if host not in ("127.0.0.1", "localhost", "::1"):
+                return False
+            port = u.port if u.port is not None else 80
+            return port == int(self.server.server_address[1])
+        except Exception:
+            return False
+
+    def _is_same_origin_api_request(self) -> bool:
+        """校验浏览器请求来源（存在时严格核对），阻止跨站与同机跨端口网页蹭 Cookie 调用。"""
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sfs == "cross-site":
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin and origin.lower() != "null" and not self._origin_host_port_ok(origin):
+            return False
+        referer = (self.headers.get("Referer") or "").strip()
+        if referer and not self._origin_host_port_ok(referer):
+            return False
+        return True
+
+    def _reject_forbidden(self, msg: str = "请求来源校验失败，已拒绝", status: int = 403) -> None:
+        self._send_json({"ok": False, "error": msg}, status=status, extra_headers={"Connection": "close"})
+        self.close_connection = True
 
     def _safe_serve_file(self, root: Path, rel: str) -> bool:
         try:
@@ -140,12 +173,16 @@ class LensHandler(BaseHTTPRequestHandler):
                 html.encode("utf-8"),
                 "text/html; charset=utf-8",
                 cache="no-cache",
-                extra_headers={"Set-Cookie": f"lens_token={self.server.token}; Path=/; SameSite=Strict"},
+                extra_headers={"Set-Cookie": f"lens_token={self.server.token}; Path=/; SameSite=Strict; HttpOnly"},
             )
             return
 
+        if path.startswith("/api/") and not self._is_same_origin_api_request():
+            self._reject_forbidden("已拒绝跨站或跨端口的接口请求")
+            return
+
         if not self._authorized(query):
-            self._send_json({"ok": False, "error": "未授权的请求"}, status=403)
+            self._send_json({"ok": False, "error": "未授权的请求"}, status=403, extra_headers={"Connection": "close"})
             return
 
         if path == "/api/ping":
@@ -202,12 +239,27 @@ class LensHandler(BaseHTTPRequestHandler):
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
 
-        # 无论鉴权成功与否，先按声明长度读完请求体，避免长连接残留字节污染下一个请求
+        # 先检查请求来源与声明长度（超限直接拒绝并关闭连接，不接收超大包）
+        if path.startswith("/api/") and not self._is_same_origin_api_request():
+            self._reject_forbidden("已拒绝跨站或跨端口的接口请求")
+            return
+        max_body = 32 * 1024 * 1024
         try:
             length = max(0, int(self.headers.get("Content-Length") or 0))
         except ValueError:
             length = 0
-        raw = self.rfile.read(min(length, 128 * 1024 * 1024)) if length > 0 else b"{}"
+        if length > max_body:
+            self._reject_forbidden("请求体超过 32MB 上限", status=413)
+            return
+
+        if length > 0 and path not in ("/api/shutdown",):
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype and ctype != "application/json":
+                self._reject_forbidden("接口仅接受 application/json 请求体", status=415)
+                return
+
+        # 无论鉴权成功与否，先按声明长度读完请求体，避免长连接残留字节污染下一个请求
+        raw = self.rfile.read(length) if length > 0 else b"{}"
 
         if not self._authorized(query):
             self._send_json({"ok": False, "error": "未授权的请求"}, status=403, extra_headers={"Connection": "close"})

@@ -4,7 +4,7 @@ import { api, localImageUrl } from './api.js';
 import { icon, hydrateIcons } from './icons.js';
 import { escapeHtml, escapeAttr, toast, openModal, confirmDialog, copyText, openDropdownMenu } from './ui.js';
 import { state, activeItem, createItemShell, buildEditMetaFromInfo, dirtyKeys, isDirty, applyTheme, sortedMetaObject } from './state.js';
-import { renderOverview, refreshOverviewMediaDom } from './overview.js';
+import { renderOverview, refreshOverviewMediaDom, refreshOverviewLocalExtra } from './overview.js';
 import { renderMetaEditor, ensureFullMeta } from './editor.js';
 import { renderOverviewOnlineBlock, openHashLookupModal, refreshAnalysisWithOnlineCard } from './online.js';
 import { renderTrainingView, renderWeightsView } from './training.js';
@@ -903,6 +903,7 @@ function renderOnlineOnly() {
     renderOverviewOnlineBlock(host, it, ctx);
   }
   refreshOverviewMediaDom(it);
+  refreshOverviewLocalExtra(it);
 }
 
 // ============================ 渲染侧边栏 / 顶栏 / 主视图 ============================

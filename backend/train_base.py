@@ -416,7 +416,6 @@ def compute_train_base_for_path(path: str) -> tuple[str, dict[str, Any]]:
     """供反查写缓存后无需全量 inspect 即可快速重算 train_base。"""
     from .annotations import get_annotation
     from .safetensors_io import read_header
-    from .training import get_config_hints
 
     raw_meta: dict[str, Any] = {}
     parsed_meta: dict[str, Any] = {}
@@ -428,10 +427,8 @@ def compute_train_base_for_path(path: str) -> tuple[str, dict[str, Any]]:
             parsed_meta = h["parsed_metadata"]
         except Exception:
             pass
-    try:
-        cfg_hints = get_config_hints(path) if ext == ".safetensors" else {}
-    except Exception:
-        cfg_hints = {}
+    # 单文件原则：训练基底只读内嵌元数据与权重，绝不读取旁车 yaml/toml/json 配置
+    cfg_hints: dict = {}
     ann = get_annotation(path)
     own_sha = ""
     try:
@@ -444,7 +441,7 @@ def compute_train_base_for_path(path: str) -> tuple[str, dict[str, Any]]:
     return resolve_train_base(
         raw_meta=raw_meta,
         parsed_meta=parsed_meta,
-        config_hints=cfg_hints,
+        config_hints={},
         file_path=path,
         arch_family="",
         manual_train_base=ann.get("train_base") or "",
@@ -464,14 +461,15 @@ def resolve_train_base(
     """计算训练基底（train_base）与详细判定依据，返回 (train_base字符串, info字典)。"""
     rm = raw_meta or {}
     pm = parsed_meta or {}
+    # 强制忽略旁车配置参数（兼容旧调用签名但绝不采纳旁车底模线索）
+    config_hints = {}
 
     sd_model_raw = pm.get("ss_sd_model_name") if pm.get("ss_sd_model_name") is not None else rm.get("ss_sd_model_name")
     sd_model_str = str(sd_model_raw).strip() if sd_model_raw is not None else ""
     sd_model_clean = _norm_clean_model_name(sd_model_str)
 
-    cfg_base_raw = (config_hints or {}).get("base_model") or ""
-    cfg_base_str = str(cfg_base_raw).strip() if cfg_base_raw else ""
-    cfg_base_clean = _norm_clean_model_name(cfg_base_str)
+    # 单文件原则：训练基底只读内嵌元数据与权重，不使用旁车配置底模字段
+    cfg_base_str = ""
 
     cand_hash = extract_base_model_hash(rm, pm)
     if cand_hash and own_sha256 and cand_hash == own_sha256.lower():
@@ -568,40 +566,7 @@ def resolve_train_base(
             info["evidence"].append(f"旁证：内嵌 ss_sd_model_name = 「{sd_model_str}」")
         return info["name"], info
 
-    # 3. 旁车配置底模路径 / 名称
-    if cfg_base_clean:
-        cat = _match_tuned_catalog(cfg_base_str) or _match_tuned_catalog(cfg_base_clean)
-        if cat:
-            name = cat["name"]
-            is_special = True
-            based_on = cat["based_on"]
-            info["evidence"].append(f"旁车训练配置文件声明底模「{cfg_base_clean}」，命中内置特调库：{name}（衍生自 {based_on}）")
-        elif _is_official_base_text(cfg_base_clean):
-            name = cfg_base_clean
-            is_special = False
-            based_on = ""
-            info["evidence"].append(f"旁车训练配置文件声明的底模为官方原始基础模型：{cfg_base_clean}（非特调底座）")
-        else:
-            name = cfg_base_clean
-            is_special = True
-            based_on = ""
-            info["evidence"].append(f"旁车训练配置文件声明底模文件/仓库为「{cfg_base_clean}」，非官方原始底模命名，推定为自定义/微调合并特调底模")
-        info.update({
-            "name": name,
-            "full_label": name,
-            "based_on": based_on,
-            "source": "config",
-            "source_label": "旁车训练配置",
-            "confidence": "high" if cat else "medium",
-            "is_special": is_special,
-        })
-        if sd_model_clean and sd_model_clean.lower() not in cfg_base_clean.lower() and cfg_base_clean.lower() not in sd_model_clean.lower():
-            info["evidence"].append(f"注意：内嵌 ss_sd_model_name 记录为「{sd_model_clean}」，与旁车配置底模名称不同（此处优先展示旁车配置）")
-        if cand_hash:
-            info["evidence"].append(f"内嵌含训练底模哈希 {cand_hash[:12]}…，可点击「底模哈希反查」在 CivitAI 核实精确版本")
-        return name, info
-
-    # 4. 内嵌 ss_sd_model_name
+    # 3. 内嵌 ss_sd_model_name
     if sd_model_clean:
         cat = _match_tuned_catalog(sd_model_str) or _match_tuned_catalog(sd_model_clean)
         if cat:

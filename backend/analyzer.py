@@ -301,7 +301,7 @@ def analyze_safetensors(
     online_card: dict[str, Any] | None = None,
     manual_family: str | None = None,
     file_path: str = "",
-    config_hints: dict[str, Any] | None = None,
+    config_hints: dict[str, Any] | None = None,  # 兼容旧签名，内部强制忽略旁车提示
 ) -> dict[str, Any]:
     stated = _extract_stated_metadata(parsed_meta)
 
@@ -737,6 +737,8 @@ def _read_tensor_f32(f, info: dict[str, Any], weights_offset: int):
 
 def read_alpha_from_tensors(path: str, tensor_entries: dict[str, Any], weights_offset: int) -> float | int | None:
     """当内嵌未写 alpha 时，从当前 safetensors 内部的 alpha 标量张量读取真实值（只读 2~8 字节）。"""
+    # 单文件原则：强制忽略任何外部传入的旁车配置提示
+    config_hints = None
     if not path.lower().endswith(".safetensors") or not tensor_entries:
         return None
     candidates = []

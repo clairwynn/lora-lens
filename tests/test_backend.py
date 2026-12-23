@@ -200,11 +200,12 @@ def test_tag_coverage_and_blacklist(isolated_data):
     assert by_tag["blue eyes"]["candidate"] is True
     # hoodie: 3/10=30%, 4/20=20% -> 不是触发词候选
     assert by_tag["hoodie"]["candidate"] is False
-    # 1girl 和 solo 在默认黑名单中
-    assert by_tag["1girl"]["blacklisted"] is True
-    assert by_tag["solo"]["blacklisted"] is True
-    assert "1girl" not in t["suggested_prompt"]
-    assert "hatsune miku" in t["suggested_prompt"]
+    # 标签统计不使用黑名单过滤也不生成建议提示词（即使旧配置残留黑名单）
+    assert by_tag["1girl"]["blacklisted"] is False
+    assert by_tag["solo"]["blacklisted"] is False
+    assert "1girl" in by_tag and "solo" in by_tag
+    assert t["suggested_prompt"] == ""
+    assert t["suggested_tags"] == []
     assert len(t["folders"]) == 2
 
 

@@ -323,21 +323,42 @@ def _validate_tensor_offsets(tensor_entries: dict[str, Any], weights_size: int) 
             raise ValueError(f"张量 {name} 的 data_offsets 越界或格式非法")
 
 
+def _is_valid_safetensors_file(file_path: str) -> bool:
+    """轻量校验备份文件是可读的合法 safetensors（用于保留首次原始 .bak）。"""
+    try:
+        read_header(file_path)
+        return True
+    except Exception:
+        return False
+
+
 def _backup_original(path: str, backup: bool) -> str | None:
     if not backup:
         return None
     bak_path = path + ".bak"  # xxx.safetensors.bak，不会被 WebUI/ComfyUI 当模型扫描
-    # 优先硬链接：同卷 NTFS 零额外磁盘占用，且随后 os.replace 替换目录项时 .bak 保持原字节不动
-    try:
-        if os.path.exists(bak_path):
-            os.remove(bak_path)
-        os.link(path, bak_path)
+    # 已存在且有效的 .bak 视为最早的出厂原始备份，永不因后续保存而覆盖丢失
+    if os.path.isfile(bak_path) and _is_valid_safetensors_file(bak_path):
         return bak_path
-    except OSError:
-        pass
-    # 不支持硬链接的文件系统（如 exFAT 移动盘）回退为复制
-    shutil.copy2(path, bak_path)
-    return bak_path
+    # 不存在或已损坏：先写临时备份再原子替换为 .bak，绝不先删旧备份再冒险写
+    tmp_bak = f"{bak_path}.tmp_{os.getpid()}_{threading.get_ident()}"
+    try:
+        if os.path.exists(tmp_bak):
+            try:
+                os.remove(tmp_bak)
+            except OSError:
+                pass
+        try:
+            os.link(path, tmp_bak)
+        except OSError:
+            shutil.copy2(path, tmp_bak)
+        os.replace(tmp_bak, bak_path)
+        return bak_path
+    finally:
+        if os.path.exists(tmp_bak):
+            try:
+                os.remove(tmp_bak)
+            except OSError:
+                pass
 
 
 def save_metadata(
@@ -457,10 +478,24 @@ def restore_backup(backup_path: str) -> dict[str, Any]:
     if not backup_path.endswith(".safetensors.bak") or not os.path.isfile(backup_path):
         raise ValueError("无效的备份文件路径")
     original_path = backup_path[:-4]  # 去掉 .bak
-    # 先验证备份本身是可读的有效 safetensors
+    # 先验证备份本身是可读的有效 safetensors，并核对备份大小
     read_header(backup_path)
-    shutil.copy2(backup_path, original_path + ".lens_restore_tmp")
-    os.replace(original_path + ".lens_restore_tmp", original_path)
+    bak_size = os.path.getsize(backup_path)
+    tmp_path = original_path + f".lens_restore_tmp_{os.getpid()}"
+    try:
+        shutil.copyfile(backup_path, tmp_path)
+        with open(tmp_path, "rb+") as tf:
+            tf.flush()
+            os.fsync(tf.fileno())
+        if os.path.getsize(tmp_path) != bak_size:
+            raise OSError("备份还原临时文件大小校验不一致，已中止替换")
+        os.replace(tmp_path, original_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
     invalidate_hash_cache(original_path)
     invalidate_header_cache(original_path)
     return {"ok": True, "path": original_path}

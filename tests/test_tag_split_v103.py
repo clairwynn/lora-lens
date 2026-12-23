@@ -79,8 +79,8 @@ def test_analyze_tags_raw_and_split_aggregation():
     assert by["汉服"]["per_folder"]["10_hanfu"] == 12
     assert by["汉服"]["per_folder"]["20_studio"] == 5
     assert by["汉服"]["folders"] == 2
-    # 覆盖率取各子集 max：min(1, 12/20)=60%，min(1, 5/10)=50% → 60%
-    assert by["汉服"]["coverage"] == 60.0
+    # 拆分词元跨原始 key 计数不代表真实图片覆盖率，统一为 None 防止虚高
+    assert by["汉服"]["coverage"] is None
 
     # 英文自然语言短语不被拆成单单词
     assert "soft natural light" in by
