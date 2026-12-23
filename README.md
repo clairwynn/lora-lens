@@ -2,7 +2,7 @@
 
 > 像透镜一样看清每一个 LoRA 的结构、底模与训练基底。
 
-**License**：MIT ｜ **平台**：Windows 10 / 11（64-bit，WebView2）｜ **技术栈**：Python 3.10+ · WebView2 · Vanilla JS
+**License**：MIT ｜ **平台**：Windows 10 / 11（64-bit，WebView2）｜ **技术栈**：Python 3.11+ · WebView2 · Vanilla JS
 
 **LoRA Lens・透镜** 是一款专为 Windows 本地工作流打造的 **LoRA / DoRA 元数据透视、训练参数体检、四维类型与特调基底标注、多模型参数对比、触发词拼装与 CivitAI 资料卡片管理工具**。采用 **Python 本地服务 + Windows 原生 WebView2 窗口 + 原生 JavaScript** 架构，遵循简洁直观的桌面交互设计，**核心解析 100% 离线可用**。
 
