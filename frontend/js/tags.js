@@ -1,4 +1,4 @@
-// 纯训练标签统计面板：只读内嵌 ss_tag_frequency 词频数据，不含提示词拼装、候选推荐或同名 txt 编辑
+// 纯训练标签统计面板：只读内嵌 ss_tag_frequency 词频数据，支持复合标签词频拆分与原始标签切换
 
 import { icon } from './icons.js';
 import { escapeHtml, escapeAttr, toast, copyText } from './ui.js';
@@ -20,9 +20,44 @@ export function renderTagStatsPanel(container, item) {
   if (!view.sort) view.sort = 'count';
   if (!view.folder) view.folder = '*';
   if (!view.layout) view.layout = 'list';
-  if (view.sort === 'coverage') {
-    // 保留用户选择的覆盖率排序
+
+  const hasSplitData = !!(tagsInfo.has_composite_keys && Array.isArray(tagsInfo.items_split) && tagsInfo.items_split.length);
+  if (view.mode !== 'split' && view.mode !== 'raw') view.mode = hasSplitData ? 'split' : 'raw';
+  if (!hasSplitData) view.mode = 'raw';
+
+  // 当前可见集合的排序（供「复制标签」与总数展示）
+  function currentFiltered() {
+    const q = String(view.search || '').trim().toLowerCase();
+    let list = getScopedTags(item);
+    if (q) {
+      list = list.filter(t => {
+        const raw = String(t.tag || '');
+        return raw.toLowerCase().includes(q) || raw.replace(/_/g, ' ').toLowerCase().includes(q);
+      });
+    }
+    list = list.slice().sort((a, b) => {
+      if (view.sort === 'name') return String(a.tag).localeCompare(String(b.tag), 'zh-CN');
+      if (view.sort === 'length') return (String(a.tag).length - String(b.tag).length) || ((b.count || 0) - (a.count || 0)) || String(a.tag).localeCompare(String(b.tag), 'zh-CN');
+      if (view.sort === 'coverage') {
+        const ca = a.coverage === null || a.coverage === undefined ? -1 : a.coverage;
+        const cb = b.coverage === null || b.coverage === undefined ? -1 : b.coverage;
+        return cb - ca || (b.count || 0) - (a.count || 0);
+      }
+      return (b.count || 0) - (a.count || 0) || String(a.tag).localeCompare(String(b.tag), 'zh-CN');
+    });
+    return list;
   }
+
+  const allScoped = getScopedTags(item);
+  const hasCov = allScoped.some(t => t.coverage !== null && t.coverage !== undefined);
+  if (view.sort === 'coverage' && !hasCov) view.sort = 'count';
+
+  const sortOptions = [
+    `<option value="count" ${view.sort === 'count' ? 'selected' : ''}>按次数</option>`,
+    hasCov ? `<option value="coverage" ${view.sort === 'coverage' ? 'selected' : ''}>按覆盖率</option>` : '',
+    `<option value="name" ${view.sort === 'name' ? 'selected' : ''}>按字母</option>`,
+    `<option value="length" ${view.sort === 'length' ? 'selected' : ''}>按长度</option>`,
+  ].filter(Boolean).join('');
 
   container.innerHTML = `
     <div class="card" id="tag-stats-card">
@@ -38,68 +73,62 @@ export function renderTagStatsPanel(container, item) {
           </select>
         ` : ''}
         <select id="tag-sort-select" class="input input-sm" title="排序方式">
-          <option value="count" ${view.sort === 'count' ? 'selected' : ''}>按次数</option>
-          <option value="coverage" ${view.sort === 'coverage' ? 'selected' : ''}>按覆盖率</option>
-          <option value="name" ${view.sort === 'name' ? 'selected' : ''}>按字母</option>
+          ${sortOptions}
         </select>
-        <div class="segmented seg-sm" id="tag-layout-seg">
-          <button type="button" class="seg-btn ${view.layout === 'list' ? 'active' : ''}" data-tag-layout="list">列表</button>
-          <button type="button" class="seg-btn ${view.layout === 'pills' ? 'active' : ''}" data-tag-layout="pills">胶囊</button>
+        ${hasSplitData ? `
+          <div class="segmented seg-xs tag-mode-seg" id="tag-mode-seg" role="group" aria-label="标签词频统计口径">
+            <button type="button" class="seg-btn ${view.mode === 'split' ? 'active' : ''}" data-tag-mode="split" title="将含中英文标点或分隔符的整句标签自动拆分为独立词元统计">拆分词频</button>
+            <button type="button" class="seg-btn ${view.mode === 'raw' ? 'active' : ''}" data-tag-mode="raw" title="按内嵌词频记录中的原始标签项直接统计">原始标签</button>
+          </div>
+        ` : ''}
+        <div class="tag-toolbar-right">
+          <div class="segmented seg-xs" id="tag-layout-seg">
+            <button type="button" class="seg-btn ${view.layout === 'list' ? 'active' : ''}" data-tag-layout="list">列表</button>
+            <button type="button" class="seg-btn ${view.layout === 'pills' ? 'active' : ''}" data-tag-layout="pills">胶囊</button>
+          </div>
+          <span class="tiny tertiary tag-stat-total-txt" id="tag-stat-total"></span>
+          <button class="btn btn-ghost btn-sm tag-copy-btn" type="button" id="btn-copy-filtered-tags" title="按原始标签格式复制当前列表">${icon('copy', 12)}复制标签</button>
         </div>
-        <div class="grow"></div>
-        <span class="tiny tertiary" id="tag-stat-total"></span>
-        <button class="btn btn-secondary btn-sm" type="button" id="btn-copy-filtered-tags" title="复制当前筛选出的全部标签名">${icon('copy', 13)}复制标签</button>
       </div>
-      <div id="tag-stats-body" class="mt-12"></div>
+      <div id="tag-stats-body" class="mt-8"></div>
     </div>
   `;
-
-  function currentFiltered() {
-    const q = String(view.search || '').trim().toLowerCase();
-    let list = getScopedTags(item);
-    if (q) list = list.filter(t => t.tag.toLowerCase().includes(q));
-    list = list.slice().sort((a, b) => {
-      if (view.sort === 'name') return a.tag.localeCompare(b.tag);
-      if (view.sort === 'coverage') {
-        const ca = a.coverage === null || a.coverage === undefined ? -1 : a.coverage;
-        const cb = b.coverage === null || b.coverage === undefined ? -1 : b.coverage;
-        return cb - ca || (b.count || 0) - (a.count || 0);
-      }
-      return (b.count || 0) - (a.count || 0) || a.tag.localeCompare(b.tag);
-    });
-    return list;
-  }
 
   function drawBody() {
     const bodyEl = container.querySelector('#tag-stats-body');
     const totalEl = container.querySelector('#tag-stat-total');
+    const copyBtn = container.querySelector('#btn-copy-filtered-tags');
+    if (!bodyEl) return;
     const list = currentFiltered();
+    const scopedCount = getScopedTags(item).length;
     const maxCount = Math.max(1, ...list.map(x => Number(x.count) || 0));
-    if (totalEl) totalEl.textContent = list.length === rawItems.length ? `共 ${list.length} 个` : `${list.length} / ${rawItems.length}`;
+    if (totalEl) totalEl.textContent = list.length === scopedCount ? `共 ${list.length} 个` : `${list.length} / ${scopedCount}`;
+    if (copyBtn) copyBtn.disabled = !list.length;
 
     if (!list.length) {
-      bodyEl.innerHTML = `<div class="tiny tertiary" style="padding:14px 4px;">没有匹配的标签</div>`;
+      bodyEl.innerHTML = `<div class="tiny tertiary" style="padding:18px 4px;text-align:center;">没有匹配的标签</div>`;
       return;
     }
 
     if (view.layout === 'pills') {
       bodyEl.innerHTML = `
         <div class="tag-pills-cloud">
-          ${list.map(t => `<button type="button" class="tag-pill tag-stat-pill" data-copy-tag="${escapeAttr(t.tag)}" title="点击复制：${escapeAttr(t.tag)}${t.coverage !== null && t.coverage !== undefined ? ` · 覆盖率 ${t.coverage}%` : ''}">${escapeHtml(t.tag)}<span class="tag-pill-count mono">${t.count}</span></button>`).join('')}
+          ${list.map(t => `<button type="button" class="tag-pill tag-stat-pill" data-copy-tag="${escapeAttr(t.tag)}" title="点击复制原始标签：${escapeAttr(t.tag)}"><span>${escapeHtml(String(t.tag).replace(/_/g, ' '))}</span><span class="tag-pill-count mono">${t.count}</span></button>`).join('')}
         </div>
       `;
     } else {
       bodyEl.innerHTML = `
         <div class="tag-stat-list">
           ${list.map(t => {
+            const disp = String(t.tag).replace(/_/g, ' ');
+            const isLong = disp.length > 28;
             const cov = (t.coverage !== null && t.coverage !== undefined) ? Math.max(0, Math.min(100, Number(t.coverage))) : null;
-            const barPct = cov !== null ? Math.max(4, Math.round(cov)) : Math.max(6, Math.round(((Number(t.count) || 0) / maxCount) * 100));
-            const barTip = cov !== null ? `子集覆盖率 ${cov}%` : '相对词频占比';
-            return `<button type="button" class="tag-stat-row" data-copy-tag="${escapeAttr(t.tag)}" title="点击复制：${escapeAttr(t.tag)}">
-              <span class="tag-stat-name mono">${escapeHtml(t.tag)}</span>
+            const barPct = Math.max(6, Math.round(((Number(t.count) || 0) / maxCount) * 100));
+            const barTip = cov !== null ? `词频占比 ${Math.round(((Number(t.count) || 0) / maxCount) * 100)}% · 子集覆盖率 ${cov}%` : `词频占比 ${Math.round(((Number(t.count) || 0) / maxCount) * 100)}%`;
+            return `<button type="button" class="tag-stat-row" data-copy-tag="${escapeAttr(t.tag)}" title="点击复制原始标签：${escapeAttr(t.tag)}（出现 ${t.count} 次${cov !== null ? ` · 覆盖率 ${cov}%` : ''}）">
+              <span class="tag-stat-name ${isLong ? 'is-long' : ''}">${escapeHtml(disp)}</span>
               <span class="tag-stat-bar" title="${barTip}"><i style="width:${barPct}%;"></i></span>
-              <span class="tag-stat-cov mono">${cov !== null ? `${cov}%` : ''}</span>
-              <span class="tag-stat-count mono">×${t.count}</span>
+              <span class="tag-stat-count mono">${t.count}</span>
             </button>`;
           }).join('')}
         </div>
@@ -108,28 +137,39 @@ export function renderTagStatsPanel(container, item) {
 
     bodyEl.querySelectorAll('[data-copy-tag]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const t = btn.getAttribute('data-copy-tag') || '';
-        copyText(t, false, '标签');
+        const rawTag = btn.getAttribute('data-copy-tag') || '';
+        if (!rawTag) return;
+        copyText(rawTag, false, '标签');
         btn.classList.add('just-copied');
         setTimeout(() => btn.classList.remove('just-copied'), 420);
       });
     });
   }
 
-  const searchInput = container.querySelector('#tag-filter-search');
-  searchInput?.addEventListener('input', () => {
-    view.search = searchInput.value;
+  // 搜索时只局部刷新 body，保留输入框焦点
+  container.querySelector('#tag-filter-search')?.addEventListener('input', (e) => {
+    view.search = e.target.value;
     drawBody();
   });
 
   container.querySelector('#tag-folder-select')?.addEventListener('change', (e) => {
     view.folder = e.target.value || '*';
-    drawBody();
+    renderTagStatsPanel(container, item);
   });
 
   container.querySelector('#tag-sort-select')?.addEventListener('change', (e) => {
     view.sort = e.target.value || 'count';
     drawBody();
+  });
+
+  container.querySelectorAll('[data-tag-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const m = btn.getAttribute('data-tag-mode') || 'raw';
+      if (view.mode === m) return;
+      view.mode = m;
+      view.search = '';
+      renderTagStatsPanel(container, item);
+    });
   });
 
   container.querySelectorAll('[data-tag-layout]').forEach(btn => {

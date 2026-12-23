@@ -67,6 +67,43 @@ def parse_tag_frequency(raw_meta: dict[str, Any], parsed_meta: dict[str, Any]) -
     return out
 
 
+_SEP_SPLIT_RE = re.compile(r"[,，、;；|。\r\n]+")
+_CJK_CHAR_RE = re.compile(r"[\u3400-\u9fff]")
+_VALID_TOKEN_CHAR_RE = re.compile(r"[0-9A-Za-z\u3400-\u9fff]")
+
+
+def _clean_tag_piece(s: str) -> str:
+    s = str(s or "").strip()
+    if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+        s = s[1:-1].strip()
+    return " ".join(s.split())
+
+
+def _split_tag_tokens(tag: str) -> list[str]:
+    """把复合标签词频 key 拆分为独立词元：
+    - 先按中英文逗号、顿号、分号、竖线、换行、中文句号切分（不切英文句点，保护小数与版本号）；
+    - 含汉字的片段再按空格拆分短词，无空格中文短语保留整体；
+    - 纯英文自然语言短语不按空格硬拆单词（保留完整短语），下划线保留在词元内供原格式复制；
+    - 同一原始 key 内按词元去重，并过滤纯符号碎片。
+    """
+    raw = str(tag or "").strip()
+    if not raw:
+        return []
+    out: list[str] = []
+    for piece in _SEP_SPLIT_RE.split(raw):
+        cleaned = _clean_tag_piece(piece)
+        if not cleaned or not _VALID_TOKEN_CHAR_RE.search(cleaned):
+            continue
+        if _CJK_CHAR_RE.search(cleaned):
+            for sub in re.split(r"\s+", cleaned):
+                sub = sub.strip()
+                if sub and _VALID_TOKEN_CHAR_RE.search(sub):
+                    out.append(sub)
+        else:
+            out.append(cleaned)
+    return list(dict.fromkeys(out))
+
+
 def _basename(p: str) -> str:
     p = p.replace("\\", "/").rstrip("/")
     return p.split("/")[-1]
@@ -234,6 +271,43 @@ def analyze_tags(
     items.sort(key=lambda x: (-x["count"], x["tag"]))
     items = items[:6000]
 
+    # 复合标签词频自动拆分聚合（同一原始 key 内词元去重后累加，子集内跨 key 合并）
+    has_composite_keys = False
+    split_counts: dict[str, int] = {}
+    split_pf: dict[str, dict[str, int]] = {}
+    for folder, tag_map in tf.items():
+        for raw_tag, cnt in tag_map.items():
+            toks = _split_tag_tokens(raw_tag)
+            if len(toks) > 1 or (toks and toks[0] != raw_tag):
+                has_composite_keys = True
+            for tok in toks:
+                split_counts[tok] = split_counts.get(tok, 0) + cnt
+                pf = split_pf.setdefault(tok, {})
+                pf[folder] = pf.get(folder, 0) + cnt
+
+    items_split: list[dict[str, Any]] = []
+    for tag, total_count in split_counts.items():
+        per_folder = split_pf[tag]
+        coverages = []
+        for f, c in per_folder.items():
+            ic = folder_img_count(f)
+            if ic and ic > 0:
+                coverages.append(min(1.0, c / ic))
+        max_cov = max(coverages) if coverages else None
+        is_bl = matcher(tag)
+        items_split.append({
+            "tag": tag,
+            "count": total_count,
+            "coverage": round(max_cov * 100, 1) if max_cov is not None else None,
+            "folders": len(per_folder),
+            "blacklisted": is_bl,
+            "candidate": (not is_bl) and (max_cov is not None and max_cov >= threshold),
+            "per_folder": per_folder,
+            "repeat_weighted_count": sum(c * folder_rep(f) for f, c in per_folder.items()),
+        })
+    items_split.sort(key=lambda x: (-x["count"], x["tag"]))
+    items_split = items_split[:6000]
+
     # 默认建议提示词（Top N 非黑名单标签；优先展示覆盖率高置信候选，其余按频次补足）
     top_n = int(cfg.get("suggestedPromptCount", 20) or 20)
     non_bl = [it for it in items if not it["blacklisted"]]
@@ -265,6 +339,9 @@ def analyze_tags(
         "suggested_tags": suggested_tags,
         "suggested_prompt": ", ".join(suggested_tags),
         "items": items,
+        "items_split": items_split,
+        "has_composite_keys": has_composite_keys,
+        "total_unique_split_tags": len(items_split),
         "folders": folders_list,
         "warnings": warnings,
     }

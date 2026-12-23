@@ -1409,7 +1409,7 @@ function middleEllipsisPath(p, maxLen = 58) {
 
 function updateCompareBadgeOnly() {
   const n = getCompareCount();
-  const html = `${icon('columns', 17)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
+  const html = `${icon('columns', 16)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
   document.querySelectorAll('#tb-compare-btn').forEach(btn => {
     btn.innerHTML = html;
     btn.classList.toggle('has-items', n > 0);
@@ -1433,8 +1433,20 @@ function openTopbarMoreMenu(anchorBtn, it) {
 function renderSubbarRight() {
   const sr = document.getElementById('subbar-right');
   if (!sr) return;
-  const it = activeItem();
-  sr.innerHTML = (it && isDirty(it)) ? '<span class="tiny" style="color:var(--orange-text);">未保存</span>' : '';
+  const themeIcon = document.documentElement.getAttribute('data-theme') === 'dark' ? 'sun' : 'moon';
+  const cmpCount = getCompareCount();
+  sr.innerHTML = `
+    <div class="subbar-tools">
+      <button class="tb-ico-btn tb-compare-btn subbar-tool-btn ${cmpCount ? 'has-items' : ''}" type="button" id="tb-compare-btn" title="多模型参数对比" aria-label="多模型参数对比">${icon('columns', 16)}${cmpCount ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${cmpCount}</span>` : ''}</button>
+      <button class="tb-ico-btn subbar-tool-btn" type="button" id="tb-theme" title="切换浅色 / 深色主题" aria-label="切换主题">${icon(themeIcon, 15)}</button>
+      <button class="tb-ico-btn subbar-tool-btn" type="button" id="tb-settings" title="偏好设置" aria-label="偏好设置">${icon('settings', 15)}</button>
+      <button class="tb-ico-btn subbar-tool-btn" type="button" id="tb-more-btn" title="更多操作" aria-label="更多操作">${icon('more', 17)}</button>
+    </div>
+  `;
+  sr.querySelector('#tb-theme')?.addEventListener('click', toggleThemeQuick);
+  sr.querySelector('#tb-settings')?.addEventListener('click', () => openSettingsModal('general', ctx));
+  sr.querySelector('#tb-more-btn')?.addEventListener('click', (ev) => openTopbarMoreMenu(ev.currentTarget, activeItem()));
+  sr.querySelector('#tb-compare-btn')?.addEventListener('click', () => openCompareModal(ctx));
 }
 
 function renderTopbar() {
@@ -1458,11 +1470,8 @@ function renderTopbar() {
   }
 
   renderSubbarRight();
-  subbar.hidden = !it;
-
-  const themeIcon = document.documentElement.getAttribute('data-theme') === 'dark' ? 'sun' : 'moon';
-  const cmpCount = getCompareCount();
-  const cmpBtnHtml = `<button class="tb-ico-btn tb-compare-btn ${cmpCount ? 'has-items' : ''}" type="button" id="tb-compare-btn" title="多模型参数对比" aria-label="多模型参数对比">${icon('columns', 17)}${cmpCount ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${cmpCount}</span>` : ''}</button>`;
+  subbar.hidden = false;
+  subbar.classList.toggle('subbar-empty', !it);
 
   const info = it && it.info;
   const dirty = !!(it && isDirty(it));
@@ -1474,19 +1483,9 @@ function renderTopbar() {
       ${dirty ? '<span class="tb-dirty-dot" title="元数据有未保存的修改"></span>' : ''}
       ${it ? `<button type="button" class="btn btn-ghost btn-icon tb-copy-mini" id="tb-copy-path" title="复制完整路径 (${escapeAttr(it.path)})" aria-label="复制文件路径">${icon('copy', 13)}</button>` : ''}
     </div>
-    <div class="topbar-actions">
-      ${cmpBtnHtml}
-      <button class="btn btn-ghost btn-icon tb-ico-btn" type="button" id="tb-theme" title="切换浅色 / 深色主题" aria-label="切换主题">${icon(themeIcon, 16)}</button>
-      <button class="btn btn-ghost btn-icon tb-ico-btn" type="button" id="tb-settings" title="偏好设置" aria-label="偏好设置">${icon('settings', 16)}</button>
-      <button class="btn btn-ghost btn-icon tb-ico-btn" type="button" id="tb-more-btn" title="更多操作" aria-label="更多操作">${icon('more', 18)}</button>
-      ${windowControlsHtml()}
-    </div>
+    <div class="topbar-win-only">${windowControlsHtml()}</div>
   `;
 
-  topbar.querySelector('#tb-theme')?.addEventListener('click', toggleThemeQuick);
-  topbar.querySelector('#tb-settings')?.addEventListener('click', () => openSettingsModal('general', ctx));
-  topbar.querySelector('#tb-more-btn')?.addEventListener('click', (ev) => openTopbarMoreMenu(ev.currentTarget, it));
-  topbar.querySelector('#tb-compare-btn')?.addEventListener('click', () => openCompareModal(ctx));
   topbar.querySelector('#tb-copy-path')?.addEventListener('click', () => { if (it) copyText(it.path, false, '完整路径'); });
   topbar.querySelector('#tb-stem-btn')?.addEventListener('click', () => { if (it) copyText(it.path, false, '完整路径'); });
   updateWindowControlsVisibility();

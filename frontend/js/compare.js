@@ -188,7 +188,7 @@ function notifyBadgeChange(ctxRef) {
     const btn = document.getElementById('tb-compare-btn');
     if (btn) {
       const n = compareEntries.length;
-      btn.innerHTML = `${icon('columns', 17)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
+      btn.innerHTML = `${icon('columns', 16)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
       btn.classList.toggle('has-items', n > 0);
     }
   }
@@ -224,15 +224,15 @@ export function openCompareModal(ctx) {
           <option value="">批量添加同类型…</option>
           ${batchOptions}
         </select>
+        <div id="cmp-summary-bar" class="cmp-summary-inline"></div>
         <div class="grow"></div>
         <div class="flex" style="gap:6px;align-items:center;flex-wrap:nowrap;">
-          <input type="text" id="cmp-online-inp" class="input input-sm" style="width:248px;font-size:12px;" placeholder="搜 CivitAI 或粘贴链接 / ID 添加在线列" autocomplete="off">
+          <input type="text" id="cmp-online-inp" class="input input-sm" style="width:230px;font-size:11.5px;" placeholder="搜 CivitAI 或粘贴链接 / ID 添加在线列" autocomplete="off">
           <button class="btn btn-secondary btn-sm" type="button" id="cmp-online-btn">添加在线</button>
         </div>
         <button class="btn btn-ghost btn-sm" type="button" id="cmp-clear-btn" title="清空对比列表">清空</button>
       </div>
       <div id="cmp-search-panel" class="cmp-search-panel" hidden></div>
-      <div id="cmp-summary-bar" class="cmp-summary-bar"></div>
       <div class="cmp-table-wrap" id="cmp-table-wrap">
         <div id="cmp-table-host"></div>
       </div>
@@ -539,9 +539,7 @@ function renderColsToDom(cols) {
   }
 
   if (sumBar) {
-    sumBar.innerHTML = `
-      <span class="tiny muted">当前共 <b>${cols.length}</b> 列${modalPrefs.diffOnly ? ' · <span style="color:var(--accent-bright);font-weight:600;">仅显示存在差异的行</span>' : ''}${overlapText ? ` · ${escapeHtml(overlapText)}` : ''}</span>
-    `;
+    sumBar.innerHTML = `<span class="cmp-sum-text">${cols.length} 列${(overlapText && nonEmptyTw.length >= 2) ? ` · ${escapeHtml(overlapText.replace('两两平均', ''))}` : ''}</span>`;
   }
 
   // ---- 构建分组与行 ----
@@ -680,8 +678,8 @@ function renderColsToDom(cols) {
       return {
         cmp: r.compare_text !== undefined ? String(r.compare_text) : String(r.value_text || ''),
         text: full,
-        html: `<span class="cmp-val-text" title="${escapeAttr(full)}">${escapeHtml(short)}</span>`,
-        sub: r.has_conflict ? '配置有差异值' : r.source_label,
+        html: `<span class="cmp-val-text" title="${escapeAttr(full + (r.source_label ? ' · ' + r.source_label : ''))}">${escapeHtml(short)}</span>`,
+        sub: r.has_conflict ? '配置有差异值' : '',
         subWarn: !!r.has_conflict,
       };
     });
@@ -825,10 +823,10 @@ function renderColsToDom(cols) {
             </div>
           </div>
           <div class="cmp-col-actions">
-            <button class="cmp-mini-btn" type="button" data-cmp-copytw="${idx}" ${twArr.length ? '' : 'disabled'} title="复制该模型触发词">${icon('copy', 11)}触发词</button>
+            <button class="cmp-mini-btn cmp-mini-icon-btn" type="button" data-cmp-copytw="${idx}" ${twArr.length ? '' : 'disabled'} title="复制该模型触发词${twArr.length ? `（共 ${twArr.length} 个）` : ''}" aria-label="复制该模型触发词">${icon('copy', 11)}</button>
             ${c.kind === 'local' ? `<button class="cmp-mini-btn" type="button" data-cmp-goto="${idx}" title="在左侧队列选中并查看此模型">打开</button>` : (card.web_url ? `<button class="cmp-mini-btn" type="button" data-cmp-web="${idx}" title="打开 CivitAI 网页">网页</button>` : '')}
             ${(() => { const lp = c.kind === 'online' ? findLocalForOnlineCard(card) : null; return lp && !isLocalInCompare(lp) ? `<button class="cmp-mini-btn" type="button" data-cmp-tolocal="${idx}" title="队列中存在此模型本地文件，切换为本地完整列对比">转本地</button>` : ''; })()}
-            <button class="cmp-mini-btn danger" type="button" data-cmp-remove="${idx}" title="从对比表移除这一列">${icon('x', 11)}</button>
+            <button class="cmp-mini-btn danger cmp-mini-icon-btn" type="button" data-cmp-remove="${idx}" title="从对比表移除这一列" aria-label="移除这一列">${icon('x', 11)}</button>
           </div>
         </div>
       </th>
@@ -841,7 +839,7 @@ function renderColsToDom(cols) {
   } else {
     visibleSections.forEach((sec, si) => {
       const isCollapsed = collapsedSecs.has(sec.title);
-      bodyRowsHtml += `<tr class="cmp-sec-tr ${isCollapsed ? 'collapsed' : ''}" data-cmp-sec="${si}" data-cmp-sec-title="${escapeAttr(sec.title)}" style="cursor:pointer;" title="点击折叠 / 展开该分区"><td class="cmp-sticky-col cmp-sec-td">${icon('chevron-right', 12)} ${escapeHtml(sec.title)}</td><td class="cmp-sec-rest" colspan="${cols.length}"><span class="tiny tertiary" style="padding-left:8px;">${sec.rows.length} 项${isCollapsed ? '（已折叠）' : ''}</span></td></tr>`;
+      bodyRowsHtml += `<tr class="cmp-sec-tr ${isCollapsed ? 'collapsed' : ''}" data-cmp-sec="${si}" data-cmp-sec-title="${escapeAttr(sec.title)}" style="cursor:pointer;" title="点击折叠 / 展开该分区"><td class="cmp-sticky-col cmp-sec-td"><span class="cmp-sec-inline">${icon('chevron-right', 12)}<span>${escapeHtml(sec.title)}</span></span></td><td class="cmp-sec-rest" colspan="${cols.length}">${isCollapsed ? `<span class="tiny tertiary" style="padding-left:8px;">已折叠 ${sec.rows.length} 项</span>` : ''}</td></tr>`;
       for (const r of sec.rows) {
         const labelHtml = r.tip
           ? `<div class="cmp-row-label" title="${escapeAttr(r.tip)}">${escapeHtml(r.label)}</div>`

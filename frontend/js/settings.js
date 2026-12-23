@@ -303,7 +303,7 @@ export function openSettingsModal(initialTab = 'general', ctx) {
         </div>
 
         <div class="tiny tertiary" style="line-height:1.6;">
-          LoRA Lens・透镜 v1.0.2 · Windows 本地 LoRA / DoRA 元数据与权重分析工具
+          LoRA Lens・透镜 v1.0.3 · Windows 本地 LoRA / DoRA 元数据与权重分析工具
         </div>
       `;
 

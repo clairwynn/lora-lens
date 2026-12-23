@@ -124,12 +124,13 @@ export function createBlacklistMatcher(cfg) {
 export function getScopedTags(item) {
   const info = item.info;
   if (!info || !info.tags || !info.tags.items) return [];
-  const view = item.tagsView;
+  const view = item.tagsView || { folder: '*' };
+  const srcItems = (view.mode === 'split' && Array.isArray(info.tags.items_split)) ? info.tags.items_split : info.tags.items;
   const foldersArr = info.tags.folders || [];
   const threshold = Number(state.config.coverageThreshold || 80) / 100;
 
   if (view.folder === '*') {
-    return info.tags.items.map((it) => ({
+    return srcItems.map((it) => ({
       tag: it.tag,
       count: it.count,
       coverage: it.coverage,
@@ -141,7 +142,7 @@ export function getScopedTags(item) {
   const folderMeta = foldersArr.find((f) => f.folder === view.folder);
   const ic = folderMeta && folderMeta.img_count ? folderMeta.img_count : null;
   const out = [];
-  for (const it of info.tags.items) {
+  for (const it of srcItems) {
     const pf = it.per_folder || {};
     let cnt = 0;
     if (Object.prototype.hasOwnProperty.call(pf, view.folder)) {

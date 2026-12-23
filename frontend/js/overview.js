@@ -79,6 +79,7 @@ function mediaAreaHtml(item) {
       : `<img src="${escapeAttr(cur.url)}" alt="模型预览图" id="ov-preview-img" class="${blurNsfw ? 'img-blurred' : ''}" onerror="this.style.opacity='0.2'">`;
     stageInner = `
       <div class="preview-frame ov-preview-stage" id="ov-preview-stage" title="${cur.is_video ? '' : '点击查看大图'}">
+        ${(!cur.is_video && !blurNsfw) ? `<div class="ov-preview-blur-bg" style="background-image:url('${escapeAttr(cur.url)}')" aria-hidden="true"></div>` : ''}
         ${mediaEl}
         ${blurNsfw ? `<div class="nsfw-veil" id="ov-nsfw-veil" title="点击显示预览图">${icon('eye-off', 26)}<span>点击显示预览图</span></div>` : ''}
       </div>
@@ -207,28 +208,27 @@ export function renderOverview(container, item, ctx) {
 
   container.innerHTML = `
     ${info.read_only && info.format_note ? `<div class="tiny muted mb-8">${escapeHtml(info.format_note)}</div>` : ''}
-    <div class="card ov-hero-card">
-      <div class="ov-hero-grid">
-        <div class="ov-left-col">
+    <div class="card ov-hero-card ov-unified-card">
+      <div class="ov-unified-grid">
+        <div class="ov-left-col ov-unified-media-col">
           <div id="ov-media-wrap" data-path="${escapeAttr(info.path)}">
             ${mediaAreaHtml(item)}
           </div>
         </div>
-        <div class="ov-right-col">
+        <div class="ov-unified-local-col">
           ${customTitle ? `<div class="ov-sub-title" title="${escapeAttr(customTitle)}">${escapeHtml(customTitle)}</div>` : ''}
-          <div class="hero-badges" style="margin-top:${customTitle ? '8px' : '0'};">
+          <div class="hero-badges">
             ${baseBadgeHtml}
             <span class="badge ${categoryBadgeClass(cat)} tr-click-badge" id="ov-badge-cat" title="点击修改用途分类">${escapeHtml(cat)}${icon('edit', 11)}</span>
             <button type="button" class="train-base-chip ${trainBaseChipClass(tbi, trainBaseText)}" id="ov-badge-train-base" title="${escapeAttr(tbTitle)}">
               <span class="tb-dot"></span>
-              <span style="overflow:hidden;text-overflow:ellipsis;">${trainBaseText ? `训练基底：${escapeHtml(trainBaseText)}` : (isLLLite ? '模型补丁' : '训练基底')}</span>
+              <span style="overflow:hidden;text-overflow:ellipsis;">${trainBaseText ? `训练基底：${escapeHtml(trainBaseText)}` : (isLLLite ? '模型补丁' : '未识别基底')}</span>
               ${icon('edit', 11)}
             </button>
             ${baseHashQuickBtnHtml(item, 'btn-ov-quick-base-lookup')}
           </div>
           ${baseHashInlineResultHtml(item)}
-          ${isLLLite ? `<div class="tiny muted mt-8 mono">ComfyUI/models/model_patches/ · Load Model Patch</div>` : ''}
-          ${a.stated_base ? `<div class="tiny tertiary mt-8 ellipsis" title="${escapeAttr(a.stated_base)}">元数据底模：${escapeHtml(a.stated_base)}${a.stated_sd_file ? ` · ${escapeHtml(a.stated_sd_file)}` : ''}</div>` : ''}
+          ${a.stated_base ? `<div class="tiny tertiary ellipsis ov-stated-base-line" title="${escapeAttr(a.stated_base)}">元数据底模：${escapeHtml(a.stated_base)}${a.stated_sd_file ? ` · ${escapeHtml(a.stated_sd_file)}` : ''}</div>` : ''}
 
           <div class="stat-grid ov-stat-grid">
             ${statCards.map(s => `
@@ -238,11 +238,45 @@ export function renderOverview(container, item, ctx) {
               </div>
             `).join('')}
           </div>
+          <div class="ov-local-extra" id="ov-local-extra"></div>
         </div>
+        <div class="ov-unified-online-col" id="ov-online-host"></div>
       </div>
     </div>
-    <div id="ov-online-host"></div>
   `;
+
+  const renderLocalExtra = () => {
+    const box = container.querySelector('#ov-local-extra');
+    if (!box || !box.isConnected) return;
+    const autov3 = item.hashes?.autov3 || '';
+    const sha = item.hashes?.sha256 || '';
+    const hLoading = item.hashes?.status === 'loading' && !autov3 && !sha;
+    const rawMeta = info.raw_metadata || {};
+    const comment = String(a.training_comment || rawMeta['ss_training_comment'] || '').trim();
+    box.innerHTML = `
+      <div class="ov-local-hash-row">
+        ${autov3 ? `<button type="button" class="hash-chip mono" data-ov-local-hash="${escapeAttr(autov3)}" title="点击复制完整 AutoV3 哈希">AutoV3 <b>${escapeHtml(autov3.slice(0, 10))}</b></button>` : ''}
+        ${sha ? `<button type="button" class="hash-chip mono" data-ov-local-hash="${escapeAttr(sha)}" title="点击复制完整 SHA-256 哈希">SHA256 <b>${escapeHtml(sha.slice(0, 10))}…</b></button>` : ''}
+        ${hLoading ? `<span class="tiny tertiary">哈希计算中…</span>` : (!autov3 && !sha ? `<button type="button" class="ov-calc-hash-btn" id="ov-btn-calc-local-hash">计算本地哈希</button>` : '')}
+      </div>
+      ${comment ? `<div class="ov-local-comment" id="ov-local-comment" title="点击复制内嵌训练备注：${escapeAttr(comment)}">${escapeHtml(comment)}</div>` : ''}
+    `;
+    box.querySelectorAll('[data-ov-local-hash]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const v = btn.getAttribute('data-ov-local-hash') || '';
+        if (v) copyText(v, false, '哈希');
+      });
+    });
+    box.querySelector('#ov-btn-calc-local-hash')?.addEventListener('click', () => {
+      if (typeof ctx.ensureHash === 'function') {
+        ctx.ensureHash(item, true).then(() => renderLocalExtra()).catch(() => {});
+      }
+    });
+    box.querySelector('#ov-local-comment')?.addEventListener('click', () => {
+      if (comment) copyText(comment, false, '训练备注');
+    });
+  };
+  renderLocalExtra();
 
   const wrap = container.querySelector('#ov-media-wrap');
   bindMediaEvents(wrap, item, ctx);

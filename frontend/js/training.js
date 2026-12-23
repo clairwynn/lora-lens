@@ -97,63 +97,130 @@ function bindRowExpansion(root) {
       const caret = el.querySelector('.tr-caret');
       if (!det) return;
       det.hidden = !det.hidden;
+      el.classList.toggle('is-open', !det.hidden);
       if (caret) caret.textContent = det.hidden ? '›' : '⌄';
     });
   });
 }
 
-function renderSampleScaleCard(ss) {
-  if (!ss) return '';
-  const hasImgs = ss.images !== null && ss.images !== undefined;
-  let mainHtml = '';
+function renderTrainingSummaryCard(data, info, a, ss) {
+  const groups = Array.isArray(data.groups) ? data.groups : [];
+  const byCanon = new Map();
+  for (const g of groups) {
+    for (const r of (g.rows || [])) {
+      if (!byCanon.has(r.canonical)) byCanon.set(r.canonical, r);
+    }
+  }
+  const pick = (canons) => {
+    for (const c of canons) {
+      const r = byCanon.get(c);
+      if (!r) continue;
+      const v = String(r.value_text || r.value || '').trim();
+      if (v && v !== '—') return { val: v, full: r.full_value_text || v };
+    }
+    return null;
+  };
+
+  const cells = [];
+  const ssObj = ss || {};
+  const hasImgs = ssObj.images !== null && ssObj.images !== undefined;
   if (hasImgs) {
-    mainHtml = `
-      <div class="ss-main-num">${numText(ss.images)}<span class="ss-unit">张</span></div>
-      <div class="ss-main-sub">${escapeHtml(ss.images_label || '样本规模')}</div>
-    `;
-  } else if (ss.images_kind === 'epoch_only' && ss.epoch_samples !== null && ss.epoch_samples !== undefined) {
-    mainHtml = `
-      <div class="ss-main-num">${numText(ss.epoch_samples)}<span class="ss-unit">/ 轮</span></div>
-      <div class="ss-main-sub">每轮样本数 · 原图张数未记录</div>
-    `;
-  } else {
-    mainHtml = `
-      <div class="ss-main-num" style="font-size:24px;color:var(--text-tertiary);">未记录</div>
-      <div class="ss-main-sub">内嵌字段与文件名中无规模记录</div>
+    cells.push({ label: ssObj.images_label || '样本规模', val: `${numText(ssObj.images)} 张`, tip: '内嵌子集图片数汇总口径' });
+  } else if (ssObj.images_kind === 'epoch_only' && ssObj.epoch_samples !== null && ssObj.epoch_samples !== undefined) {
+    cells.push({ label: '每轮样本数', val: numText(ssObj.epoch_samples), tip: '原图张数未记录' });
+  }
+  if (ssObj.epoch_samples !== null && ssObj.epoch_samples !== undefined && (hasImgs && Number(ssObj.epoch_samples) !== Number(ssObj.images))) {
+    cells.push({ label: '每轮样本', val: numText(ssObj.epoch_samples) });
+  }
+
+  const specs = [
+    { label: 'Rank / Dim', keys: ['dim'] },
+    { label: 'Alpha', keys: ['alpha'] },
+    { label: '学习率', keys: ['lr'] },
+    { label: '优化器', keys: ['optimizer'], max: 20 },
+    { label: 'Batch 大小', keys: ['batch_size'] },
+    { label: '训练步数', keys: ['max_train_steps', 'saved_steps'] },
+    { label: 'Epoch', keys: ['num_epochs', 'saved_epoch'] },
+    { label: '训练分辨率', keys: ['resolution'], max: 20 },
+  ];
+  for (const sp of specs) {
+    const hit = pick(sp.keys);
+    if (!hit) continue;
+    const disp = sp.max ? shortText(hit.val, sp.max) : shortText(hit.val, 24);
+    cells.push({ label: sp.label, val: disp, tip: hit.full });
+    if (cells.length >= 8) break;
+  }
+
+  const raw = info.raw_metadata || {};
+  let trigRaw = a.metadata_triggers || raw['modelspec.trigger_words'] || raw['ss_trigger_words'] || '';
+  let triggers = [];
+  if (Array.isArray(trigRaw)) {
+    triggers = trigRaw.map(x => String(x || '').trim()).filter(Boolean);
+  } else if (typeof trigRaw === 'string') {
+    try {
+      const parsed = JSON.parse(trigRaw);
+      if (Array.isArray(parsed)) triggers = parsed.map(x => String(x || '').trim()).filter(Boolean);
+      else triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
+    } catch (_) {
+      triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
+    }
+  }
+  triggers = Array.from(new Set(triggers));
+  const comment = String(a.training_comment || raw['ss_training_comment'] || '').trim();
+
+  const subs = Array.isArray(ssObj.subsets) ? ssObj.subsets : [];
+  const bk = data.buckets;
+  const hasBk = !!(bk && bk.available && Array.isArray(bk.items) && bk.items.length);
+  let bkBody = '';
+  let bkTotal = 0;
+  if (hasBk) {
+    const items = bk.items.map(it => ({ label: it.label || `${it.width} × ${it.height}`, count: Number(it.count ?? it.img_count) || 0 }));
+    const maxC = Math.max(1, ...items.map(it => it.count));
+    bkTotal = Number(bk.total) || items.reduce((s, x) => s + x.count, 0);
+    bkBody = `
+      <details class="ss-sub-details tr-bk-fold">
+        <summary>训练分桶分布（内嵌 ${numText(bkTotal)} 张）</summary>
+        <div class="bucket-grid tr-bk-inline-grid">
+          ${items.map(it => {
+            const pct = maxC ? Math.max(3, Math.round(it.count / maxC * 100)) : 0;
+            return `<div class="bucket-row"><span class="mono small bucket-label">${escapeHtml(it.label)}</span><div class="bucket-track"><div class="bucket-fill" style="width:${pct}%;"></div></div><span class="mono small bucket-count">${numText(it.count)}</span></div>`;
+          }).join('')}
+        </div>
+      </details>
     `;
   }
 
-  const miniStats = [];
-  if (ss.epoch_samples !== null && ss.epoch_samples !== undefined) {
-    miniStats.push({ label: '每轮样本数', val: numText(ss.epoch_samples), tip: '' });
-  }
-  if (ss.batch_size !== null && ss.batch_size !== undefined) {
-    miniStats.push({ label: '批次大小', val: numText(ss.batch_size), tip: ss.batch_assumed ? '内嵌未记录批次大小，按 1 折算' : '' });
-  }
-  if (ss.grad_accum !== null && ss.grad_accum !== undefined) {
-    miniStats.push({ label: '梯度累积', val: numText(ss.grad_accum), tip: ss.grad_accum_assumed ? '内嵌未记录梯度累积，按 1 折算' : '' });
-  }
-  if (ss.repeat !== null && ss.repeat !== undefined) {
-    miniStats.push({ label: '每图重复', val: numText(ss.repeat), tip: '子集重复次数' });
-  }
-  if (ss.saved_steps !== null && ss.saved_steps !== undefined) {
-    miniStats.push({ label: '内嵌保存步数', val: numText(ss.saved_steps), tip: '' });
-  }
-
-  const subs = Array.isArray(ss.subsets) ? ss.subsets : [];
   return `
-    <div class="card ss-card-compact" id="sample-scale-card">
-      <div class="card-header" style="margin-bottom:10px;">
-        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 16)}</span>样本规模</h3>
+    <div class="card ss-card-compact tr-summary-card" id="sample-scale-card">
+      <div class="tr-ov-head">
+        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 15)}</span>核心参数速览</h3>
+        ${!cells.length ? '<span class="tiny tertiary">未内嵌常用训练超参</span>' : ''}
       </div>
-      <div class="ss-hero-row">
-        <div class="ss-hero-left">${mainHtml}</div>
-        ${miniStats.length ? `
-          <div class="ss-mini-grid">
-            ${miniStats.map(m => `<div class="ss-mini-item"${m.tip ? ` title="${escapeAttr(m.tip)}"` : ''}><div class="tiny tertiary">${escapeHtml(m.label)}</div><div class="ss-mini-val mono">${escapeHtml(m.val)}</div></div>`).join('')}
+      ${cells.length ? `
+        <div class="tr-ov-grid">
+          ${cells.map(c => `
+            <div class="tr-ov-cell" title="${escapeAttr(c.tip || c.label)}">
+              <div class="tr-ov-label">${escapeHtml(c.label)}</div>
+              <div class="tr-ov-val">${escapeHtml(c.val)}</div>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+      ${triggers.length ? `
+        <div class="tr-ov-inline-row">
+          <span class="tr-ov-inline-label">触发词</span>
+          <div class="tr-ov-tw-pills">
+            ${triggers.map(t => `<button type="button" class="tag-pill" data-tr-copy-tag="${escapeAttr(t)}" title="点击复制">${escapeHtml(t)}</button>`).join('')}
+            <button type="button" class="btn btn-ghost btn-sm tr-ov-tw-all" id="tr-copy-all-tw" title="复制全部触发词">${icon('copy', 11)}复制全部</button>
           </div>
-        ` : ''}
-      </div>
+        </div>
+      ` : ''}
+      ${comment ? `
+        <div class="tr-ov-inline-row">
+          <span class="tr-ov-inline-label">备注</span>
+          <div class="tr-ov-comment" id="tr-comment-box" title="点击复制备注">${escapeHtml(comment)}</div>
+        </div>
+      ` : ''}
       ${subs.length ? `
         <details class="ss-sub-details">
           <summary>内嵌子集记录（${subs.length} 组）</summary>
@@ -172,76 +239,7 @@ function renderSampleScaleCard(ss) {
           </div>
         </details>
       ` : ''}
-    </div>
-  `;
-}
-
-function renderBucketsHtml(bk) {
-  if (!bk || !bk.available || !Array.isArray(bk.items) || !bk.items.length) return '';
-  const items = bk.items.map(it => ({ label: it.label || `${it.width} × ${it.height}`, count: Number(it.count ?? it.img_count) || 0 }));
-  const maxCount = Math.max(1, ...items.map(it => it.count));
-  const total = Number(bk.total) || items.reduce((s, x) => s + x.count, 0);
-  return `
-    <div class="card tr-buckets-card-compact" id="tr-buckets-card">
-      <div class="card-header" style="margin-bottom:10px;">
-        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 16)}</span>训练分桶分布</h3>
-        <span class="tiny tertiary mono">内嵌 ${numText(total)} 张</span>
-      </div>
-      <div class="bucket-grid" style="max-height:230px;overflow:auto;">
-        ${items.map(it => {
-          const pct = maxCount ? Math.max(3, Math.round(it.count / maxCount * 100)) : 0;
-          return `
-            <div class="bucket-row">
-              <span class="mono small bucket-label">${escapeHtml(it.label || `${it.width} × ${it.height}`)}</span>
-              <div class="bucket-track"><div class="bucket-fill" style="width:${pct}%;"></div></div>
-              <span class="mono small bucket-count">${numText(it.count)}</span>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </div>
-  `;
-}
-
-function renderTriggerNoteCard(info, a) {
-  const raw = info.raw_metadata || {};
-  let trigRaw = a.metadata_triggers || raw['modelspec.trigger_words'] || raw['ss_trigger_words'] || '';
-  let triggers = [];
-  if (Array.isArray(trigRaw)) {
-    triggers = trigRaw.map(x => String(x || '').trim()).filter(Boolean);
-  } else if (typeof trigRaw === 'string') {
-    try {
-      const parsed = JSON.parse(trigRaw);
-      if (Array.isArray(parsed)) triggers = parsed.map(x => String(x || '').trim()).filter(Boolean);
-      else triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
-    } catch (_) {
-      triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
-    }
-  }
-  triggers = Array.from(new Set(triggers));
-  const comment = String(a.training_comment || raw['ss_training_comment'] || '').trim();
-  if (!triggers.length && !comment) return '';
-
-  return `
-    <div class="card tr-tc-card" id="tr-trigger-note-card">
-      <div class="card-header" style="margin-bottom:10px;">
-        <h3 class="card-title"><span class="card-title-icon">${icon('tag', 16)}</span>内嵌触发词与训练备注</h3>
-      </div>
-      ${triggers.length ? `
-        <div class="tr-inline-row" style="margin-bottom:${comment ? '10px' : '0'};">
-          <span class="tiny tertiary" style="flex:none;">触发词</span>
-          <div class="flex wrap gap-6" style="gap:6px;flex:1;">
-            ${triggers.map(t => `<button type="button" class="tag-pill" data-tr-copy-tag="${escapeAttr(t)}" title="点击复制">${escapeHtml(t)}</button>`).join('')}
-            <button type="button" class="btn btn-ghost btn-sm" id="tr-copy-all-tw" style="padding:2px 8px;font-size:11px;">${icon('copy', 11)}复制全部</button>
-          </div>
-        </div>
-      ` : ''}
-      ${comment ? `
-        <div class="tr-inline-row">
-          <span class="tiny tertiary" style="flex:none;">备注</span>
-          <div class="tr-comment-text selectable" id="tr-comment-box" title="点击复制备注">${escapeHtml(comment)}</div>
-        </div>
-      ` : ''}
+      ${bkBody}
     </div>
   `;
 }
@@ -264,12 +262,15 @@ function renderParamsListInner(data, item, root) {
     return hasVal;
   };
 
+  let nonEmptyIdx = 0;
   const groupsHtml = (data.groups || []).map((g, gi) => {
     const rows = (g.rows || []).filter(filterRow);
     if (!rows.length) return '';
     const gid = g.id || g.key;
     const gtitle = g.title || g.label || gid;
-    const open = item._trGroupOpen && item._trGroupOpen[gid] !== undefined ? item._trGroupOpen[gid] : (gi < 4 || !!filterText);
+    const defOpen = (nonEmptyIdx < 2) || !!filterText;
+    nonEmptyIdx += 1;
+    const open = filterText ? true : (item._trGroupOpen && item._trGroupOpen[gid] !== undefined ? item._trGroupOpen[gid] : defOpen);
     return `
       <details class="tr-group-details tr-group-inline" data-group-key="${escapeAttr(gid)}" ${open ? 'open' : ''}>
         <summary class="tr-group-summary">
@@ -336,9 +337,14 @@ function renderParamsListInner(data, item, root) {
   }
 
   listHost.querySelectorAll('.tr-group-details').forEach(det => {
-    det.addEventListener('toggle', () => {
+    const sum = det.querySelector('summary');
+    if (!sum) return;
+    sum.addEventListener('click', (ev) => {
+      ev.preventDefault();
       if (!item._trGroupOpen) item._trGroupOpen = {};
-      item._trGroupOpen[det.getAttribute('data-group-key')] = det.open;
+      const nextOpen = !det.open;
+      det.open = nextOpen;
+      item._trGroupOpen[det.getAttribute('data-group-key')] = nextOpen;
     });
   });
 
@@ -371,13 +377,8 @@ async function renderTrainingParamsSubseg(host, item, ctx) {
       host.innerHTML = `<div class="card"><div class="small muted">${escapeHtml((data && data.error) || '当前文件未内嵌可读取的训练参数。')}</div></div>`;
       return;
     }
-    const bkHtml = renderBucketsHtml(data.buckets);
     host.innerHTML = `
-      <div class="tr-params-top-grid ${bkHtml ? 'has-bk' : ''}">
-        ${renderSampleScaleCard(data.sample_scale || ss)}
-        ${bkHtml}
-      </div>
-      ${renderTriggerNoteCard(info, a)}
+      ${renderTrainingSummaryCard(data, info, a, data.sample_scale || ss)}
       <div class="card tr-params-main-card" id="tr-params-main-card">
         <div id="tr-params-list-host"></div>
       </div>
