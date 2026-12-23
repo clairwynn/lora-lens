@@ -28,15 +28,17 @@ export function renderOverview(container, item, ctx) {
   const subnoteHtml = a.display_subnote ? `<span class="fam-sub">${escapeHtml(a.display_subnote)}</span>` : '';
   const baseBadgeHtml = `<span class="fam-sub-wrap"><span class="badge ${familyBadgeClass(a.base_family)} tr-click-badge" id="ov-badge-base" title="点击手动指定底模家族（官方标签）或查看推断依据">${escapeHtml(a.base_family || '未知架构')}${icon('edit', 11)}${subnoteHtml}</span></span>`;
   const tbTitle = isLLLite
-    ? 'Anima LLLite 补丁：放入 ComfyUI/models/model_patches/ 并用 Load Model Patch 节点加载。点击查看训练基底或反查底模哈希'
-    : `训练基底（特调 Checkpoint）：${trainBaseText ? escapeHtml(trainBaseText) + (tbi.is_manual ? '（手动指定）' : (tbi.source_label ? `（${tbi.source_label}）` : '')) : '未识别，点击设置或按底模哈希反查'}`;
+    ? 'Anima LLLite 补丁加载位置：ComfyUI/models/model_patches/（Load Model Patch 节点）'
+    : `训练基底（特调 Checkpoint）：${trainBaseText ? escapeHtml(trainBaseText) + (tbi.is_manual ? '（手动指定）' : (tbi.source_label ? `（${tbi.source_label}）` : '')) : '未识别，点击查看或设置'}`;
 
+  const dimShow = (a.rank ? String(a.rank) : null) || (a.rank_from_meta ? String(a.rank_from_meta) : null) || '—';
+  const alphaShow = (a.alpha !== null && a.alpha !== undefined && a.alpha !== '') ? String(a.alpha) : '未记录';
   const statCards = [
-    { label: '网络类型', value: a.network_type || '未知', hint: isLLLite ? 'Anima LLLite 模型补丁' : (a.has_conv_lora ? `含 ${a.conv_module_count} 个卷积模块` : (a.is_adapter ? '低秩适配模型' : '完整权重/其他格式')) },
-    { label: 'Rank / Dim', value: a.rank_mixed ? `混合 (${a.rank})` : (a.rank ? String(a.rank) : (a.rank_from_meta || '—')), hint: a.rank ? '由张量矩阵实测' : (a.rank_from_meta ? '元数据 Dim 字段' : '未检测到') },
-    { label: 'Alpha', value: a.alpha || '未记录', hint: a.alpha_source || '文件中无 alpha 字段' },
-    { label: 'LoRA 参数量', value: a.adapter_param_text || '—', hint: '按权重矩阵维度累加' },
-    { label: '张量数量', value: String(info.tensor_count || a.tensor_count || 0), hint: `${Object.keys(a.dtype_counts || {}).join(' / ') || '未知精度'}` },
+    { label: '网络类型', value: a.network_type || '未知', hint: isLLLite ? '模型补丁' : (a.has_conv_lora ? `卷积模块 ${a.conv_module_count} 个` : (a.is_adapter ? '低秩适配' : '权重文件')) },
+    { label: 'Rank / Dim', value: dimShow, hint: a.rank ? (a.rank_mixed ? '张量实测（混合主秩）' : '张量实测') : (a.rank_from_meta ? '内嵌记录' : '未记录') },
+    { label: 'Alpha', value: alphaShow, hint: a.alpha_source || '内嵌未记录' },
+    { label: 'LoRA 参数量', value: a.adapter_param_text || '—', hint: '按矩阵维度统计' },
+    { label: '张量数量', value: String(info.tensor_count || a.tensor_count || 0), hint: `${Object.keys(a.dtype_counts || {}).join(' / ') || '—'}` },
     { label: '文件大小', value: info.file_size_text, hint: info.ext.replace('.', '').toUpperCase() },
   ];
 
@@ -93,7 +95,7 @@ export function renderOverview(container, item, ctx) {
             ${baseHashQuickBtnHtml(item, 'btn-ov-quick-base-lookup')}
           </div>
           ${baseHashInlineResultHtml(item)}
-          ${isLLLite ? `<div class="tiny mt-8" style="color:var(--text-secondary);margin-top:6px;line-height:1.5;">${icon('info', 12)} Anima LLLite 使用提示：放入 <span class="mono">ComfyUI/models/model_patches/</span>，工作流中用 <b>Load Model Patch</b> 节点加载（非普通 LoRA Loader）。</div>` : ''}
+          ${isLLLite ? `<div class="tiny muted" style="margin-top:6px;line-height:1.5;">加载位置：<span class="mono">ComfyUI/models/model_patches/</span> · Load Model Patch 节点</div>` : ''}
           ${a.stated_base ? `<div class="tiny muted mb-12">元数据底模字段：<span class="mono">${escapeHtml(a.stated_base)}</span>${a.stated_sd_file ? ` · ${escapeHtml(a.stated_sd_file)}` : ''}</div>` : ''}
           <div class="stat-grid">
             ${statCards.map(s => `

@@ -90,15 +90,16 @@ export function renderMetaEditor(container, item, ctx) {
       <div class="editor-toolbar">
         <div class="editor-toolbar-left">
           <div class="segmented seg-sm">
-            <button class="seg-btn ${item.editorMode === 'table' ? 'active' : ''}" type="button" data-mode="table">键值表格</button>
+            <button class="seg-btn ${item.editorMode === 'table' ? 'active' : ''}" type="button" data-mode="table">键值</button>
+            <button class="seg-btn ${item.editorMode === 'tree' ? 'active' : ''}" type="button" data-mode="tree">树形</button>
             <button class="seg-btn ${item.editorMode === 'json' ? 'active' : ''}" type="button" data-mode="json">JSON 源码</button>
           </div>
-          ${item.editorMode === 'table' ? `
+          ${item.editorMode !== 'json' ? `
             <div class="search-box">
               <span class="search-icon">${icon('search', 13)}</span>
-              <input type="text" id="meta-search-input" class="input input-sm" placeholder="搜索键名、中文说明或内容…" value="${escapeAttr(item.metaSearch)}" autocomplete="off">
+              <input type="text" id="meta-search-input" class="input input-sm" placeholder="${item.editorMode === 'tree' ? '搜索节点键名或内容…' : '搜索键名、中文说明或内容…'}" value="${escapeAttr(item.metaSearch)}" autocomplete="off">
             </div>
-            ${!info.read_only ? `<button class="btn btn-secondary btn-sm" type="button" id="btn-add-meta-field">${icon('plus', 13)}新增字段</button>` : ''}
+            ${item.editorMode === 'table' && !info.read_only ? `<button class="btn btn-secondary btn-sm" type="button" id="btn-add-meta-field">${icon('plus', 13)}新增字段</button>` : ''}
           ` : `
             <button class="btn btn-secondary btn-sm" type="button" id="btn-format-json">${icon('wand', 13)}格式化</button>
             <button class="btn ${item.jsonWrap !== false ? 'btn-primary' : 'btn-secondary'} btn-sm" type="button" id="btn-toggle-json-wrap" title="开启或关闭长行自动换行">自动换行</button>
@@ -273,10 +274,147 @@ export function renderMetaEditor(container, item, ctx) {
       container.querySelector('#btn-copy-json')?.addEventListener('click', () => {
         copyText(item.editorJsonText, false, 'JSON 源码');
       });
+    } else if (item.editorMode === 'tree') {
+      renderTreeBody(area);
     } else {
       renderTableBody(area);
     }
     updateHeaderStatus();
+  }
+
+  // ---- 树形浏览模式（只读结构化展开嵌套 JSON 字段，支持复制子树） ----
+  function unwrapNested(val, depth = 0) {
+    if (depth >= 2 || typeof val !== 'string') return val;
+    const t = val.trim();
+    if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
+      try {
+        const p = JSON.parse(t);
+        if (p && typeof p === 'object') return unwrapNested(p, depth + 1);
+      } catch (e) { /* keep raw */ }
+    }
+    return val;
+  }
+
+  function renderTreeBody(area) {
+    if (!area) return;
+    if (!item._treeOpenSet) item._treeOpenSet = new Set();
+    const openSet = item._treeOpenSet;
+    const q = (item.metaSearch || '').trim().toLowerCase();
+
+    const nodeMatchesQuery = (key, val, depth) => {
+      if (!q) return true;
+      const label = String(key).toLowerCase();
+      const rawStr = typeof val === 'string' ? val : JSON.stringify(val);
+      if (label.includes(q) || (rawStr && rawStr.toLowerCase().includes(q))) return true;
+      if (val && typeof val === 'object' && depth < 6) {
+        return Object.entries(val).some(([k, v]) => nodeMatchesQuery(k, v, depth + 1));
+      }
+      return false;
+    };
+
+    const renderNode = (key, rawVal, pathStr, depth) => {
+      const val = unwrapNested(rawVal);
+      const isObj = val && typeof val === 'object' && !Array.isArray(val);
+      const isArr = Array.isArray(val);
+      const isBranch = (isObj && Object.keys(val).length > 0) || (isArr && val.length > 0);
+      const isOpen = q ? true : openSet.has(pathStr);
+
+      if (isBranch) {
+        const entries = isArr ? val.map((v, i) => [String(i), v]) : Object.entries(val);
+        const filtered = q ? entries.filter(([k, v]) => nodeMatchesQuery(k, v, depth + 1)) : entries;
+        const meta = isArr ? `数组 · ${val.length} 项` : `对象 · ${Object.keys(val).length} 项`;
+        return `
+          <details class="mtree-node" data-tpath="${escapeAttr(pathStr)}" ${isOpen ? 'open' : ''} style="--tdepth:${depth}">
+            <summary class="mtree-summary">
+              <span class="mtree-caret">▸</span>
+              <span class="mtree-key mono">${escapeHtml(String(key))}</span>
+              <span class="mtree-type">${meta}</span>
+              <button type="button" class="mtree-copy btn-ghost-mini" data-tcopy="${escapeAttr(pathStr)}" title="复制该节点 JSON">复制</button>
+            </summary>
+            <div class="mtree-children">
+              ${filtered.slice(0, 500).map(([k, v], i) => renderNode(k, v, `${pathStr}.${k}`, depth + 1)).join('') || '<div class="tiny tertiary" style="padding:4px 12px;">无匹配子节点</div>'}
+            </div>
+          </details>
+        `;
+      }
+      const disp = val === null || val === undefined ? 'null' : String(val);
+      const short = disp.length > 220 ? disp.slice(0, 220) + '…' : disp;
+      const lbl = depth === 0 && state.labels[key] ? `<span class="mtree-label">${escapeHtml(state.labels[key])}</span>` : '';
+      return `
+        <div class="mtree-leaf" style="--tdepth:${depth}" title="${escapeAttr(String(key) + '\n' + disp)}">
+          <span class="mtree-key mono">${escapeHtml(String(key))}</span>
+          ${lbl}
+          <span class="mtree-val">${escapeHtml(short)}</span>
+          <button type="button" class="mtree-copy btn-ghost-mini" data-tcopy="${escapeAttr(pathStr)}" title="复制值">复制</button>
+        </div>
+      `;
+    };
+
+    const allEntries = Object.entries(item.editMeta || {}).sort(([a], [b]) => {
+      const am = a.startsWith('ss_') || a.startsWith('modelspec.') ? 0 : 1;
+      const bm = b.startsWith('ss_') || b.startsWith('modelspec.') ? 0 : 1;
+      return am !== bm ? am - bm : a.localeCompare(b);
+    });
+    const topShown = q ? allEntries.filter(([k, v]) => nodeMatchesQuery(k, v, 0)) : allEntries;
+
+    // 建立路径 -> 原始值索引用于复制
+    const copyIndex = new Map();
+    const indexNode = (k, rawV, p, d) => {
+      if (d > 7) return;
+      const v = unwrapNested(rawV);
+      copyIndex.set(p, v);
+      if (v && typeof v === 'object') {
+        const ent = Array.isArray(v) ? v.entries() : Object.entries(v);
+        for (const [ck, cv] of ent) indexNode(ck, cv, `${p}.${ck}`, d + 1);
+      }
+    };
+    for (const [k, v] of allEntries) indexNode(k, v, k, 0);
+
+    area.innerHTML = `
+      <div class="mtree-toolbar">
+        <span class="tiny tertiary">共 ${topShown.length} 个顶层字段 · 嵌套 JSON 字段已自动展开为子节点（只读浏览，修改请用「键值」或「JSON 源码」）</span>
+        <div class="flex gap-6">
+          <button type="button" class="btn btn-ghost btn-sm" id="mtree-expand-all">全部展开</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="mtree-collapse-all">全部收起</button>
+        </div>
+      </div>
+      <div class="mtree-wrap">
+        ${topShown.length ? topShown.map(([k, v]) => renderNode(k, v, k, 0)).join('') : `<div class="empty-state" style="padding:28px 10px;"><div class="muted small">没有匹配「${escapeHtml(q)}」的字段。</div></div>`}
+      </div>
+    `;
+
+    const collectPaths = () => {
+      openSet.clear();
+      area.querySelectorAll('details.mtree-node').forEach(d => {
+        if (d.open) openSet.add(d.getAttribute('data-tpath'));
+      });
+    };
+
+    area.querySelectorAll('details.mtree-node').forEach(det => {
+      det.addEventListener('toggle', () => {
+        if (!det.isConnected) return;
+        const p = det.getAttribute('data-tpath');
+        if (det.open) openSet.add(p); else openSet.delete(p);
+      });
+    });
+
+    area.querySelectorAll('[data-tcopy]').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const p = btn.getAttribute('data-tcopy');
+        const v = copyIndex.get(p);
+        const text = v !== null && typeof v === 'object' ? JSON.stringify(v, null, 2) : String(v == null ? '' : v);
+        copyText(text, false, '字段内容');
+      });
+    });
+
+    area.querySelector('#mtree-expand-all')?.addEventListener('click', () => {
+      area.querySelectorAll('details.mtree-node').forEach(d => { d.open = true; openSet.add(d.getAttribute('data-tpath')); });
+    });
+    area.querySelector('#mtree-collapse-all')?.addEventListener('click', () => {
+      area.querySelectorAll('details.mtree-node').forEach(d => { d.open = false; openSet.delete(d.getAttribute('data-tpath')); });
+    });
   }
 
   function renderTableBody(area) {
@@ -430,8 +568,8 @@ export function renderMetaEditor(container, item, ctx) {
         item.editorMode = 'json';
         renderMetaEditor(container, item, ctx);
       } else {
-        if (!syncJsonToMeta(false)) return; // 语法错误时留在 JSON 视图
-        item.editorMode = 'table';
+        if (item.editorMode === 'json' && !syncJsonToMeta(false)) return; // 语法错误时留在 JSON 视图
+        item.editorMode = (nextMode === 'tree' ? 'tree' : 'table');
         renderMetaEditor(container, item, ctx);
       }
     });
@@ -439,7 +577,9 @@ export function renderMetaEditor(container, item, ctx) {
 
   container.querySelector('#meta-search-input')?.addEventListener('input', (e) => {
     item.metaSearch = e.target.value;
-    renderTableBody(container.querySelector('#editor-body-area'));
+    const area = container.querySelector('#editor-body-area');
+    if (item.editorMode === 'tree') renderTreeBody(area);
+    else renderTableBody(area);
   });
 
   container.querySelector('#btn-add-meta-field')?.addEventListener('click', () => {

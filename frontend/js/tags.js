@@ -80,17 +80,12 @@ export function renderTagsView(container, item, ctx) {
       </div>
     ` : ''}
 
-    <div class="card">
+    ${tagsInfo.has_tag_frequency ? `
+    <div class="card" id="tag-freq-card">
       <div class="card-header">
         <h3 class="card-title"><span class="card-title-icon">${icon('tag', 16)}</span>训练标签统计</h3>
         <span class="card-subtitle" id="tag-stat-summary"></span>
       </div>
-
-      ${!tagsInfo.has_tag_frequency ? `
-        <div class="tiny muted mb-8" style="display:flex;gap:6px;align-items:center;">
-          ${icon('info', 12)}<span>该模型未内嵌标签词频统计，仍可用上方手动添加、官方触发词或底部同名 .txt 拼装提示词。</span>
-        </div>
-      ` : ''}
 
       <div class="toolbar-row">
         <div class="search-box">
@@ -127,6 +122,7 @@ export function renderTagsView(container, item, ctx) {
         <a href="javascript:void(0)" id="link-open-bl-settings" style="color:var(--accent-bright);text-decoration:none;">编辑黑名单与阈值 →</a>
       </div>
     </div>
+    ` : ''}
 
     <div class="card" id="tag-txt-card">
       <div class="card-header">
@@ -198,6 +194,7 @@ export function renderTagsView(container, item, ctx) {
 
     const selectedSet = new Set(item.selectedTags);
     const area = container.querySelector('#tag-cloud-area');
+    if (!area) return;
     if (!list.length) {
       area.innerHTML = `<div class="muted small" style="padding:22px 4px;">没有匹配当前筛选条件的标签。${view.onlyCandidates ? '试试关闭「仅看触发词候选」或调低覆盖率阈值。' : ''}</div>`;
       return;

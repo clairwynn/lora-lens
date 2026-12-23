@@ -660,28 +660,7 @@ function renderColsToDom(cols) {
   }
   sections.push(secTrain);
 
-  // 3. 自动体检结果
-  const secCheck = { title: '参考区间体检结果', rows: [] };
-  const ckDefs = [
-    ['alpha_ratio', 'Alpha ÷ Dim 缩放体检'],
-    ['lr_check', '学习率体检'],
-    ['dim_check', 'Rank / Dim 体检'],
-    ['steps_check', '训练步数体检'],
-  ];
-  const toneBadgeCls = { green: 'badge-green', blue: 'badge-blue', orange: 'badge-apricot', gray: 'badge-gray' };
-  for (const [mk, label] of ckDefs) {
-    secCheck.rows.push(makeRow(label, null, cols.map(c => {
-      if (c.kind !== 'local' || !c.training || !c.training.checkup) return naCell();
-      const m = (c.training.checkup.metrics || []).find(x => x.key === mk);
-      if (!m) return naCell();
-      return {
-        cmp: m.badge_text,
-        text: `${m.value_text}：${m.note}`,
-        html: `<span class="badge ${toneBadgeCls[m.tone] || 'badge-gray'}" style="font-size:10.5px;" title="${escapeAttr(m.value_text + '\n' + (m.note || ''))}">${escapeHtml(m.badge_text)}</span>`,
-      };
-    })));
-  }
-  sections.push(secCheck);
+  // 参考区间体检分节已移除：对比表仅呈现客观参数与结构数值。
 
   // 4. 触发词与标签
   const secTrig = { title: overlapText ? `触发词与标签（${overlapText}）` : '触发词与标签', rows: [] };
@@ -700,7 +679,7 @@ function renderColsToDom(cols) {
   const overlapWords = [...twColMap.values()].filter(o => o.count >= 2).sort((a, b) => b.count - a.count || a.display.localeCompare(b.display));
   secTrig.rows.push({
     label: `跨模型重叠触发词（≥2 列共有）`,
-    tip: '叠用多个 LoRA 时，重叠触发词越多越容易互相争抢语义权重',
+    tip: '各模型记录触发词之间重复的个数统计',
     forceShow: true,
     cmpOverride: 'OVERLAP:' + overlapWords.map(o => o.display.toLowerCase()).sort().join('|'),
     cells: cols.map((c, ci) => {
@@ -709,7 +688,7 @@ function renderColsToDom(cols) {
       const mine = new Set(getTriggersForCol(c).map(w => w.toLowerCase().trim()));
       const mineOv = overlapWords.filter(o => mine.has(o.display.toLowerCase()));
       if (!overlapWords.length) {
-        return ci === 0 ? { cmp: 'NONE', text: '无跨模型重叠触发词（叠用不易抢词）', html: '<span class="tiny muted">无跨模型重叠触发词（叠用不易抢词）</span>' } : naCell();
+        return ci === 0 ? { cmp: 'NONE', text: '无跨模型重叠触发词', html: '<span class="tiny muted">无跨模型重叠触发词</span>' } : naCell();
       }
       if (!mineOv.length) return { cmp: 'EMPTY', text: '本列无重叠触发词', html: '<span class="tiny tertiary">本列无重叠词</span>' };
       return {

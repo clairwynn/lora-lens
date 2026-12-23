@@ -1,9 +1,9 @@
-"""训练参数专页后端：旁车训练配置读取与安全解析、来源合并、自动体检与参考区间、分桶与标签透视。
+"""训练参数专页后端：严格基于当前 LoRA 内嵌元数据与权重张量结构组装训练参数与样本规模。
 
-安全原则：
-- .yaml / .yml 只使用 yaml.safe_load，绝不执行任意对象构造；.toml 使用 tomllib；.json 使用 json。
-- 不读取、不反序列化 .bin / .pt / .pth 等可能触发代码执行的二进制文件。
-- 内嵌元数据与旁车配置冲突时如实并列呈现，不静默覆盖，不擅自补写默认 Alpha。
+安全与边界原则：
+- 训练页只读当前 LoRA 文件自身：内嵌元数据（含内嵌 JSON/YAML 字符串在内存 safe_load）与张量形状/数值。
+- 绝不扫描、读取模型同目录的 YAML/TOML/JSON 配置文件、图片或日志文件。
+- .ckpt/.pt 绝不反序列化。
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ GROUPS_ORDER = [
     ("dataset", "分辨率、分桶与数据集"),
     ("tags", "标签与正则化策略"),
     ("noise", "噪声与损失细节"),
-    ("other", "其它元数据与配置字段"),
+    ("other", "其它内嵌字段"),
 ]
 
 # 标准参数定义：canon -> (组id, 中文标签, 提示, 内嵌元数据键列表, 配置文件拍平键候选列表)
@@ -38,7 +38,7 @@ CANON_SPECS: list[tuple[str, str, str, str, list[str], list[str]]] = [
     ("dim", "network", "网络维度 (Rank / Dim)", "LoRA 低秩矩阵秩大小，决定模型容量与体积", ["ss_network_dim"], ["network.rank", "network.linear", "network_rank", "rank", "r", "lora_rank", "dim", "linear"]),
     ("alpha", "network", "网络缩放系数 Alpha", "推理等效缩放约为 Alpha ÷ Dim，常与 Dim 相同或为其一半", ["ss_network_alpha"], ["network.alpha", "network.linear_alpha", "network_alpha", "alpha", "lora_alpha", "linear_alpha"]),
     ("network_module", "network", "网络模块类型", "如 networks.lora（标准 LoRA）、networks.lora_fa、LyCORIS 模块等", ["ss_network_module"], ["network.type", "network_module", "peft_type"]),
-    ("network_dropout", "network", "网络 Dropout", "抑制过拟合的随机失活比例（常见 0~0.2）", ["ss_network_dropout"], ["network.dropout", "lora_dropout"]),
+    ("network_dropout", "network", "网络 Dropout", "训练时网络层的随机失活比例", ["ss_network_dropout"], ["network.dropout", "lora_dropout"]),
     ("conv_dim", "network", "卷积层 Dim (conv_dim)", "卷积扩展层的秩（LoCon 等）", ["ss_conv_dim"], ["network.conv_dim", "conv_dim"]),
     ("conv_alpha", "network", "卷积层 Alpha (conv_alpha)", "卷积扩展层的缩放系数 Alpha", ["ss_conv_alpha"], ["network.conv_alpha", "conv_alpha"]),
     ("network_args", "network", "网络附加参数 (network_args)", "训练器的额外网络参数，含模块覆盖目标、算法变体开关等", ["ss_network_args"], ["network.args", "network_args"]),
@@ -50,7 +50,7 @@ CANON_SPECS: list[tuple[str, str, str, str, list[str], list[str]]] = [
     ("self_attn_lr", "optim", "自注意力学习率 (self_attn_lr)", "Anima / DiT 分层学习率：self_attn 模块单独学习率", ["ss_self_attn_lr"], ["self_attn_lr", "train.self_attn_lr"]),
     ("cross_attn_lr", "optim", "交叉注意力学习率 (cross_attn_lr)", "Anima / DiT 分层学习率：cross_attn 模块单独学习率", ["ss_cross_attn_lr"], ["cross_attn_lr", "train.cross_attn_lr"]),
     ("mlp_lr", "optim", "MLP 学习率 (mlp_lr)", "Anima / DiT 分层学习率：mlp.layer1/layer2 单独学习率", ["ss_mlp_lr"], ["mlp_lr", "train.mlp_lr"]),
-    ("llm_adapter_lr", "optim", "LLM 适配器学习率 (llm_adapter_lr)", "Anima llm_adapter 学习率（官方建议设为 0，冻结 LLM 条件器）", ["ss_llm_adapter_lr"], ["llm_adapter_lr", "train.llm_adapter_lr"]),
+    ("llm_adapter_lr", "optim", "LLM 适配器学习率 (llm_adapter_lr)", "LLM 条件器 / llm_adapter 模块的学习率", ["ss_llm_adapter_lr"], ["llm_adapter_lr", "train.llm_adapter_lr"]),
     ("te_lr", "optim", "文本编码器学习率", "Text Encoder 学习率；部分架构（Flux/Krea 2）只训练主干或特定文本层", ["ss_text_encoder_lr"], ["text_encoder_lr", "te_lr", "train.text_encoder_lr"]),
     ("optimizer", "optim", "优化器", "常见 AdamW8bit、Prodigy、Lion、Muon、Automagic 等", ["ss_optimizer"], ["optimizer", "optimizer_type", "train.optimizer", "optim.type", "optim.name"]),
     ("lr_scheduler", "optim", "学习率调度器", "如 cosine、cosine_with_restarts、constant 等", ["ss_lr_scheduler"], ["lr_scheduler", "lr_scheduler_type", "train.lr_scheduler", "optim.scheduler"]),
@@ -75,7 +75,7 @@ CANON_SPECS: list[tuple[str, str, str, str, list[str], list[str]]] = [
     ("resolution", "dataset", "训练分辨率", "训练基准分辨率，格式常为 宽,高 或 [宽, 高]", ["ss_resolution"], ["resolution", "train.resolution"]),
     ("enable_bucket", "dataset", "启用分桶 (Bucket)", "按图片宽高比分配不同分辨率桶训练，减少裁剪变形", ["ss_enable_bucket"], ["enable_bucket", "bucket.enable"]),
     ("bucket_no_upscale", "dataset", "分桶不放大图片", "开启后只向下缩放图片，不对小图插值放大", ["ss_bucket_no_upscale"], ["bucket_no_upscale", "disable_upscale"]),
-    ("max_token_length", "dataset", "最大 Token 长度", "标签分词最大长度（SD1 常见 75/225，SDXL/Flux 常见 225）", ["ss_max_token_length"], ["max_token_length", "max_token_length"]),
+    ("max_token_length", "dataset", "最大 Token 长度", "标签分词的最大 Token 长度", ["ss_max_token_length"], ["max_token_length", "max_token_length"]),
     ("clip_skip", "dataset", "CLIP 跳过层数", "跳过文本编码器末端层数（SD1 二次元常见为 2）", ["ss_clip_skip"], ["clip_skip"]),
     ("vae_name", "dataset", "VAE 名称", "训练加载的 VAE 模型文件名", ["ss_vae_name"], ["vae", "vae_path"]),
     ("dataset_dirs", "dataset", "训练数据集目录", "训练数据集配置记录（界面仅展示文件夹名，避免泄露本地长路径）", ["ss_dataset_dirs"], ["dataset_dirs"]),
@@ -90,17 +90,17 @@ CANON_SPECS: list[tuple[str, str, str, str, list[str], list[str]]] = [
     ("color_aug", "tags", "颜色增强", "训练时随机调整色相/亮度等颜色属性", ["ss_color_aug"], ["color_aug", "augment.color"]),
     ("random_crop", "tags", "随机裁剪", "训练时使用随机裁剪代替中心裁剪", ["ss_random_crop"], ["random_crop"]),
 
-    ("noise_offset", "noise", "噪声偏移 (Noise Offset)", "修正暗部/阴影噪点分布，常见 0.02~0.1", ["ss_noise_offset"], ["noise_offset", "noise.noise_offset"]),
+    ("noise_offset", "noise", "噪声偏移 (Noise Offset)", "噪声偏移量参数（影响暗部/阴影分布）", ["ss_noise_offset"], ["noise_offset", "noise.noise_offset"]),
     ("adaptive_noise_scale", "noise", "自适应噪声缩放", "按时间步自适应调整噪声偏移强度", ["ss_adaptive_noise_scale"], ["adaptive_noise_scale"]),
-    ("min_snr_gamma", "noise", "最小信噪比 Gamma", "Min-SNR 加权系数，常见取值 3~5", ["ss_min_snr_gamma"], ["min_snr_gamma", "min_snr_gamma_value"]),
+    ("min_snr_gamma", "noise", "最小信噪比 Gamma", "Min-SNR 损失加权系数", ["ss_min_snr_gamma"], ["min_snr_gamma", "min_snr_gamma_value"]),
     ("ip_noise_gamma", "noise", "IP 噪声 Gamma", "输入微扰噪声强度", ["ss_ip_noise_gamma"], ["ip_noise_gamma"]),
     ("debiased_estimation", "noise", "去偏估计损失", "开启去偏噪声估计损失", ["ss_debiased_estimation_loss"], ["debiased_estimation_loss"]),
     ("huber_c", "noise", "Huber 损失 C 参数", "Huber / Smooth L1 损失的阈值参数", ["ss_huber_c"], ["huber_c"]),
 
     ("base_model_version", "other", "基础模型版本声明", "内嵌元数据中的底模版本标识", ["ss_base_model_version"], []),
     ("sd_model_name", "other", "基础模型文件名记录", "训练时使用的底模文件名", ["ss_sd_model_name"], []),
-    ("config_model_arch", "other", "配置文件声明的架构", "训练配置 model.arch 等字段声明的模型标识（如 krea2、flux、moss_image）", [], ["model.arch", "model_arch", "arch"]),
-    ("config_base_model", "other", "配置文件声明的底模路径", "训练配置中记录的底模路径或仓库名（仅保留末段名称展示）", [], ["model.name_or_path", "base_model_name_or_path", "model.base", "pretrained_model_name_or_path", "base_model"]),
+    ("config_model_arch", "other", "模型架构标识", "内嵌字段或内嵌配置中记录的模型架构标识", ["model_arch", "arch"], ["model.arch", "model_arch", "arch", "model_type"]),
+    ("config_base_model", "other", "底模路径或仓库记录", "内嵌字段或内嵌配置中记录的底模路径或仓库名（仅展示末段名称）", ["base_model", "base_model_name_or_path"], ["model.name_or_path", "base_model_name_or_path", "model.base", "pretrained_model_name_or_path", "base_model"]),
 ]
 
 CANON_META_MAP: dict[str, str] = {}
@@ -571,6 +571,158 @@ def _infer_group_for_unknown_key(key: str, is_meta: bool) -> str:
     return "other"
 
 
+# 非 ss_ 内嵌元数据/内嵌配置同义键映射（MOSS、Krea 2、PEFT、AI-Toolkit 内存配置串等）
+EXTRA_EMBEDDED_ALIASES: dict[str, str] = {
+    "dim": "dim", "rank": "dim", "network_dim": "dim", "network_rank": "dim", "lora_rank": "dim", "r": "dim", "linear": "dim",
+    "alpha": "alpha", "lora_alpha": "alpha", "network_alpha": "alpha", "linear_alpha": "alpha",
+    "network_module": "network_module", "network_type": "network_module",
+    "network_dropout": "network_dropout", "lora_dropout": "network_dropout", "dropout": "network_dropout",
+    "conv_dim": "conv_dim", "conv_alpha": "conv_alpha", "network_args": "network_args",
+    "target_modules": "target_modules", "lora_target_modules": "target_modules", "scale_weight_norms": "scale_weight_norms",
+    "learning_rate": "lr", "lr": "lr", "unet_lr": "unet_lr", "self_attn_lr": "self_attn_lr", "cross_attn_lr": "cross_attn_lr",
+    "mlp_lr": "mlp_lr", "llm_adapter_lr": "llm_adapter_lr", "text_encoder_lr": "te_lr", "te_lr": "te_lr",
+    "text_encoder_learning_rate": "te_lr",
+    "optimizer": "optimizer", "optimizer_type": "optimizer", "optim_type": "optimizer",
+    "lr_scheduler": "lr_scheduler", "lr_scheduler_type": "lr_scheduler", "scheduler": "lr_scheduler",
+    "lr_warmup_steps": "lr_warmup_steps", "warmup_steps": "lr_warmup_steps",
+    "lr_warmup_ratio": "lr_warmup_ratio", "warmup_ratio": "lr_warmup_ratio",
+    "optimizer_args": "optimizer_args",
+    "max_train_steps": "max_train_steps", "max_steps": "max_train_steps", "steps": "max_train_steps",
+    "num_epochs": "num_epochs", "max_train_epochs": "num_epochs", "epochs": "num_epochs", "num_train_epochs": "num_epochs",
+    "epoch": "saved_epoch",
+    "batch_size": "batch_size", "train_batch_size": "batch_size", "batch_size_per_device": "batch_size",
+    "per_device_train_batch_size": "batch_size",
+    "gradient_accumulation_steps": "grad_accum", "gradient_accumulation": "grad_accum", "grad_accum_steps": "grad_accum",
+    "mixed_precision": "mixed_precision", "precision": "mixed_precision",
+    "gradient_checkpointing": "grad_checkpoint", "full_fp16": "full_fp16", "seed": "seed",
+    "resolution": "resolution", "train_resolution": "resolution", "enable_bucket": "enable_bucket",
+    "bucket_no_upscale": "bucket_no_upscale", "max_token_length": "max_token_length", "clip_skip": "clip_skip",
+    "vae": "vae_name", "vae_path": "vae_name", "dataset_dirs": "dataset_dirs",
+    "keep_tokens": "keep_tokens", "shuffle_caption": "shuffle_caption", "caption_dropout_rate": "caption_dropout_rate",
+    "caption_tag_dropout_rate": "caption_tag_dropout_rate", "caption_dropout_every_n_epochs": "caption_dropout_every_n_epochs",
+    "flip_aug": "flip_aug", "color_aug": "color_aug", "random_crop": "random_crop",
+    "noise_offset": "noise_offset", "adaptive_noise_scale": "adaptive_noise_scale", "min_snr_gamma": "min_snr_gamma",
+    "ip_noise_gamma": "ip_noise_gamma", "debiased_estimation_loss": "debiased_estimation", "huber_c": "huber_c",
+    "base_model_version": "base_model_version", "sd_model_name": "sd_model_name",
+    "model_name_or_path": "config_base_model", "pretrained_model_name_or_path": "config_base_model",
+    "model_type": "config_model_arch", "architecture": "config_model_arch",
+}
+
+EMBEDDED_CANON_MAP: dict[str, str] = {}
+for _cid, _grp, _label, _note, _mkeys, _ckeys in CANON_SPECS:
+    for _ck in _ckeys:
+        if "." not in _ck:
+            EMBEDDED_CANON_MAP[_ck.lower()] = _cid
+EMBEDDED_CANON_MAP.update(EXTRA_EMBEDDED_ALIASES)
+EMBEDDED_CANON_MAP.update(CANON_META_MAP)
+
+_EMBED_SKIP_KEYS = {
+    "ss_network_args", "network_args", "ss_dataset_dirs", "dataset_dirs", "ss_datasets",
+    "ss_bucket_info", "bucket_info", "ss_tag_frequency", "ss_training_comment",
+}
+
+_EXTRA_EMBED_PREFIXES = (
+    "model.", "optimizer.", "optim.", "network.", "dataset.", "data.",
+    "train.", "training.", "job.", "config.", "trainer.",
+)
+
+
+def _embedded_candidate_keys(flat_key: str) -> list[str]:
+    cands = list(_candidate_keys(flat_key))
+    cur_list = list(cands)
+    for base in cur_list:
+        cur = base
+        for _ in range(10):
+            nxt = None
+            for pfx in _EXTRA_EMBED_PREFIXES:
+                if cur.startswith(pfx):
+                    nxt = cur[len(pfx):]
+                    break
+            if nxt is None:
+                m = re.match(r"^(?:datasets|process)\.\d+\.", cur)
+                if m:
+                    nxt = cur[m.end():]
+            if not nxt or nxt == cur or nxt in cands:
+                break
+            cands.append(nxt)
+            cur = nxt
+    return cands
+
+
+def _match_embedded_canon(flat_key: str) -> str | None:
+    for cand in _embedded_candidate_keys(flat_key):
+        if cand in EMBEDDED_CANON_MAP:
+            return EMBEDDED_CANON_MAP[cand]
+    return None
+
+
+def _try_load_yaml_text(s: str) -> Any:
+    try:
+        import yaml  # type: ignore
+    except Exception:
+        return None
+    try:
+        obj = yaml.safe_load(s)
+        return obj if isinstance(obj, dict) else None
+    except Exception:
+        return None
+
+
+def _unwrap_json_string(v: Any) -> Any:
+    cur = v
+    for _ in range(3):
+        if isinstance(cur, str):
+            nxt = _safe_json_load(cur)
+            if nxt is cur:
+                break
+            cur = nxt
+        else:
+            break
+    return cur
+
+
+def _extract_embedded_config_leaves(parsed_meta: dict[str, Any]) -> list[tuple[str, str, Any, str]]:
+    """从 LoRA 内嵌字段中的 dict 或 JSON/YAML 字符串（仅内存解析）提取可识别的标准训练参数叶子。"""
+    out: list[tuple[str, str, Any, str]] = []
+    seen_triplets: set[tuple[str, str]] = set()
+    for k, raw_v in (parsed_meta or {}).items():
+        kl = str(k).lower()
+        if kl in _EMBED_SKIP_KEYS or kl.startswith("modelspec"):
+            continue
+        if kl.startswith(("ss_", "ssh")) and not isinstance(raw_v, dict):
+            # ss_ 标量键本身已单独成行；ss_ JSON 对象（如特殊工具自定义配置）若是 dict 仍允许展开
+            if not isinstance(raw_v, (dict, list)) and not (isinstance(raw_v, str) and raw_v.strip().startswith(("{", "["))):
+                continue
+        v = _unwrap_json_string(raw_v)
+        obj: Any = None
+        if isinstance(v, dict):
+            obj = v
+        elif isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
+            obj = {"process": v[:4]} if any(isinstance(x, dict) and ("process" not in x) for x in v) else v
+        elif isinstance(raw_v, str) and 8 <= len(raw_v) <= 200000 and ":" in raw_v:
+            if any(w in kl for w in ("config", "param", "args", "setting", "hparam", "hyperparam", "yaml", "train")):
+                if not any(w in kl for w in ("comment", "name", "dir", "tag", "trigger")):
+                    obj = _try_load_yaml_text(raw_v)
+        if not isinstance(obj, dict) or not obj:
+            continue
+        flat = flatten_config(obj)
+        matched_here = 0
+        for fk, fv in flat.items():
+            canon = _match_embedded_canon(fk)
+            if not canon or fv is None or fv == "":
+                continue
+            # datasets.0.resolution 等子集列表内的局部参数不要污染全局同名参数行
+            if re.search(r"(?:^|\.)(?:datasets|subsets)\.\d+\.", fk.lower()):
+                continue
+            dedup = (origin_norm := k.lower(), f"{canon}::{fk.lower()}")
+            if dedup in seen_triplets:
+                continue
+            seen_triplets.add(dedup)
+            out.append((k, fk, fv, canon))
+            matched_here += 1
+    return out
+
+
 def _build_rows(
     parsed_meta: dict[str, Any],
     config_flat: dict[str, Any],
@@ -589,15 +741,15 @@ def _build_rows(
         kl = k.lower()
         if any(kl.startswith(p) for p in skip_meta_prefixes) or kl in skip_meta_exact:
             continue
-        canon = CANON_META_MAP.get(k)
+        canon = CANON_META_MAP.get(k) or EMBEDDED_CANON_MAP.get(kl)
         entry_key = f"canon::{canon}" if canon else f"meta::{k}"
         if entry_key not in entries:
             cid = canon or k
-            grp = CANON_INFO[canon]["group"] if canon else (_infer_group_for_unknown_key(k, True) if k.startswith("ss_") else "other")
+            grp = CANON_INFO[canon]["group"] if canon else _infer_group_for_unknown_key(k, True)
             label = CANON_INFO[canon]["label"] if canon else label_for_key(k)
             note = CANON_INFO[canon]["note"] if canon else FIELD_DESCRIPTIONS.get(k, "")
             entries[entry_key] = {
-                "key": k if not canon else k,  # 保留最典型原始字段名作为 key（内嵌优先）
+                "key": k,
                 "canonical": cid,
                 "group": grp,
                 "label": label,
@@ -615,6 +767,43 @@ def _build_rows(
             if canon and e.get("_meta") is not None and fmt_compare(v) != fmt_compare(e["_meta"]):
                 extra = f"另一内嵌字段 {k} 记录为 {fmt_display(v)}"
                 e["_meta_note"] = (e.get("_meta_note") + "；" if e.get("_meta_note") else "") + extra
+
+    # 1.5 内嵌 JSON/YAML 配置包叶子匹配（仅内存解析内嵌字段本身，绝不读取外部配置文件）
+    for origin_k, fk, fv, canon in _extract_embedded_config_leaves(parsed_meta):
+        entry_key = f"canon::{canon}"
+        val = _clean_config_val_for_display(canon, fv)
+        if entry_key not in entries:
+            cinfo = CANON_INFO[canon]
+            first_mk = next((s[4][0] for s in CANON_SPECS if s[0] == canon and s[4]), k)
+            entries[entry_key] = {
+                "key": first_mk,
+                "config_key": fk,
+                "canonical": canon,
+                "group": cinfo["group"],
+                "label": cinfo["label"],
+                "hint": cinfo["note"],
+                "_meta": None,
+                "_cfg": val,
+                "_infer": None,
+                "_from_embedded_cfg": True,
+                "source_keys": [],
+                "config_keys": [fk],
+            }
+        else:
+            e = entries[entry_key]
+            if e.get("_meta") is not None:
+                if fmt_compare(_safe_json_load(e["_meta"]) if isinstance(e["_meta"], str) else e["_meta"]) != fmt_compare(val):
+                    extra = f"内嵌配置项 {fk} 另记为 {fmt_display(val)}"
+                    e["_meta_note"] = (e.get("_meta_note") + "；" if e.get("_meta_note") else "") + extra
+            elif e.get("_cfg") is None:
+                e["_cfg"] = val
+                e["_from_embedded_cfg"] = True
+                e["config_key"] = fk
+                if fk not in e.setdefault("config_keys", []):
+                    e["config_keys"].append(fk)
+            elif e.get("_from_embedded_cfg") and fmt_compare(e["_cfg"]) != fmt_compare(val):
+                extra = f"内嵌配置项 {fk} 另记为 {fmt_display(val)}"
+                e["_cfg_note"] = (e.get("_cfg_note") + "；" if e.get("_cfg_note") else "") + extra
 
     # 2. 收集配置文件拍平字段
     for fk, fv in config_flat.items():
@@ -658,11 +847,53 @@ def _build_rows(
             if fk not in e.setdefault("config_keys", []):
                 e["config_keys"].append(fk)
 
-    # 3. 结构推断项（独立字段，绝不与文件事实混写）
+    # 3. 结构实测补位与推断项（独立字段，绝不与文件内嵌事实混写）
     infer_items = []
     rank = analysis.get("rank")
-    if rank is not None:
+    dim_entry = entries.get("canon::dim")
+    dim_has_val = bool(dim_entry and (dim_entry.get("_meta") is not None or dim_entry.get("_cfg") is not None))
+    if rank is not None and not dim_has_val:
+        # 内嵌未记录 Rank 时，直接把权重张量实测 Rank 填进标准 Rank 行（标明张量实测来源）
+        if dim_entry is None:
+            cinfo = CANON_INFO["dim"]
+            entries["canon::dim"] = {
+                "key": "ss_network_dim",
+                "canonical": "dim",
+                "group": cinfo["group"],
+                "label": cinfo["label"],
+                "hint": cinfo["note"],
+                "_meta": None, "_cfg": None, "_infer": None,
+                "source_keys": [],
+            }
+            dim_entry = entries["canon::dim"]
+        rank_txt = f"{rank}" + ("（多档混合主秩）" if analysis.get("rank_mixed") else "（权重矩阵形状实测）")
+        dim_entry["_infer"] = rank
+        dim_entry["infer_text"] = f"{rank}"
+        dim_entry["_infer_label"] = "张量实测"
+        dim_entry["_infer_note"] = rank_txt
+    elif rank is not None:
         infer_items.append(("inferred_rank", "network", "结构实测 Rank", f"{rank}" + ("（多档混合）" if analysis.get("rank_mixed") else "（由权重矩阵形状直接测得）")))
+
+    alpha_val = analysis.get("alpha")
+    alpha_entry = entries.get("canon::alpha")
+    alpha_has_val = bool(alpha_entry and (alpha_entry.get("_meta") is not None or alpha_entry.get("_cfg") is not None))
+    if alpha_val is not None and not alpha_has_val:
+        if alpha_entry is None:
+            cinfo = CANON_INFO["alpha"]
+            entries["canon::alpha"] = {
+                "key": "ss_network_alpha",
+                "canonical": "alpha",
+                "group": cinfo["group"],
+                "label": cinfo["label"],
+                "hint": cinfo["note"],
+                "_meta": None, "_cfg": None, "_infer": None,
+                "source_keys": [],
+            }
+            alpha_entry = entries["canon::alpha"]
+        alpha_entry["_infer"] = alpha_val
+        alpha_entry["infer_text"] = fmt_display(alpha_val)
+        alpha_entry["_infer_label"] = "张量实测"
+        alpha_entry["_infer_note"] = analysis.get("alpha_source") or "文件内 alpha 张量实测"
     net_type = analysis.get("network_type")
     if net_type:
         extra_net = f" · 实测 Rank 为 {rank}" if rank else ""
@@ -719,12 +950,16 @@ def _build_rows(
                 source_label = "内嵌元数据"
         elif has_c:
             val = e["_cfg"]
-            source = "config"
-            source_label = "配置文件"
+            if e.get("_from_embedded_cfg"):
+                source = "meta"
+                source_label = "内嵌配置"
+            else:
+                source = "config"
+                source_label = "配置文件"
         elif has_i:
             val = e["infer_text"]
             source = "infer"
-            source_label = "结构推断"
+            source_label = e.get("_infer_label") or "结构推断"
         else:
             continue
 
@@ -778,7 +1013,7 @@ def _build_rows(
             "source_label": source_label,
             "has_conflict": has_conflict,
             "conflict_text": conflict_text,
-            "extra_note": "；".join(x for x in (e.get("_meta_note"), e.get("_cfg_note")) if x),
+            "extra_note": "；".join(x for x in (e.get("_meta_note"), e.get("_cfg_note"), e.get("_infer_note")) if x),
             "source_field_key": (e["source_keys"][0] if e["source_keys"] else (e.get("config_key") or "")),
         }
         grouped[e["group"]].append((order_w, row))
@@ -1141,21 +1376,201 @@ def build_dataset_summary(parsed_meta: dict[str, Any], config_raw: dict[str, Any
                 rep = _to_int_or_zero(item.get("num_repeats", item.get("n_repeats", 1))) or 1
                 add(nm, rep, _to_int_or_zero(item.get("img_count", 0)), "内嵌元数据")
 
-    # AI-Toolkit YAML 的 config.datasets 列表（folder_path + resolution）
-    cfg = config_raw or {}
-    cfg_list = cfg.get("datasets")
-    if cfg_list is None and isinstance(cfg.get("config"), dict):
-        cfg_list = cfg["config"].get("datasets")
-    if isinstance(cfg_list, list):
-        for item in cfg_list:
-            if isinstance(item, dict):
-                p = str(item.get("folder_path") or item.get("path") or "")
-                nm = re.split(r"[\\/]+", p.replace("\\", "/").rstrip("/"))[-1] if p else f"子集 {len(out) + 1}"
-                rep = _to_int_or_zero(item.get("repeats", item.get("num_repeats", 1))) or 1
-                res_note = item.get("resolution")
-                add(nm, rep, 0, f"配置文件记录" + (f" · 分辨率 {fmt_display(res_note)}" if res_note else ""))
-
+    # 严格单文件原则：只使用 LoRA 内嵌记录，不读取外部配置中的 datasets 列表
     return out[:80]
+
+
+def _num_positive(v: Any) -> float | None:
+    n = _parse_number(v)
+    if n is not None and n > 0:
+        return n
+    return None
+
+
+def _first_meta_number(meta: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    for k in keys:
+        if k in meta and _is_present(meta[k]):
+            n = _num_positive(meta[k])
+            if n is not None:
+                return n
+    return None
+
+
+def _extract_embedded_subsets(parsed_meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """仅从 LoRA 内嵌 ss_dataset_dirs / ss_datasets 提取子集名称、repeat 与张数字段（绝不访问目录）。"""
+    subs: list[dict[str, Any]] = []
+
+    def parse_item(key_hint: str, info: Any) -> None:
+        if isinstance(info, dict):
+            path_str = str(info.get("path") or info.get("dir") or info.get("folder") or key_hint or "")
+            rep = (
+                _num_positive(info.get("n_repeats"))
+                or _num_positive(info.get("num_repeats"))
+                or _num_positive(info.get("repeat"))
+                or _num_positive(info.get("repeats"))
+            )
+            cnt: int | None = None
+            for ck in ("img_count", "image_count", "num_images", "num_imgs", "image_num"):
+                if ck in info and _is_present(info[ck]):
+                    try:
+                        ci = int(float(str(info[ck]).strip()))
+                        if ci > 0:
+                            cnt = ci
+                            break
+                    except (TypeError, ValueError):
+                        continue
+        else:
+            path_str = str(key_hint or "")
+            rep = None
+            cnt = None
+        nm = re.split(r"[\\/]+", path_str.replace("\\", "/").rstrip("/"))[-1] if path_str else f"子集 {len(subs) + 1}"
+        subs.append({
+            "name": nm or f"子集 {len(subs) + 1}",
+            "repeat": int(rep) if rep is not None else None,
+            "img_count": cnt,
+        })
+
+    dd = _unwrap_json_string(parsed_meta.get("ss_dataset_dirs"))
+    if isinstance(dd, dict):
+        for p, info in list(dd.items())[:80]:
+            parse_item(str(p), info)
+    elif isinstance(dd, list):
+        for item in dd[:80]:
+            if isinstance(item, dict):
+                parse_item(str(item.get("path") or item.get("dir") or item.get("folder") or ""), item)
+
+    if not subs:
+        ds = _unwrap_json_string(parsed_meta.get("ss_datasets"))
+        seq = ds if isinstance(ds, list) else (list(ds.values()) if isinstance(ds, dict) else [])
+        for item in seq[:80]:
+            if isinstance(item, dict):
+                parse_item(str(item.get("dir") or item.get("path") or item.get("name") or ""), item)
+    return subs
+
+
+def build_sample_scale(parsed_meta: dict[str, Any], model_path: str = "") -> dict[str, Any]:
+    """只凭 LoRA 内嵌字段与文件名数字给出有把握的数据集规模；算不出来明确标未记录。"""
+    meta = parsed_meta or {}
+    subs = _extract_embedded_subsets(meta)
+
+    # repeat：优先顶层标量；否则要求所有子集 repeat 均记录且一致
+    repeat = _first_meta_number(meta, ("ss_num_repeats", "num_repeats", "ss_repeat", "repeat"))
+    if repeat is not None:
+        repeat = int(repeat)
+    else:
+        sub_reps = [s["repeat"] for s in subs]
+        if sub_reps and all(r is not None and r > 0 for r in sub_reps) and len(set(sub_reps)) == 1:
+            repeat = int(sub_reps[0])
+        else:
+            repeat = None
+
+    batch_raw = _first_meta_number(meta, ("ss_batch_size_per_device", "batch_size_per_device", "ss_train_batch_size", "train_batch_size", "batch_size"))
+    batch_assumed = batch_raw is None
+    batch_size = batch_raw if batch_raw is not None else 1
+
+    ga_raw = _first_meta_number(meta, ("ss_gradient_accumulation_steps", "gradient_accumulation_steps", "gradient_accumulation"))
+    ga_assumed = ga_raw is None
+    grad_accum = ga_raw if ga_raw is not None else 1
+
+    # 当前文件保存步数（仅作展示，不与单独一个轮数或步数硬凑）
+    s_cur = _first_meta_number(meta, ("ss_steps", "saved_steps"))
+    fname = os.path.basename(model_path or "")
+    m_fs = re.search(r"[-_]step[-_]?(\d+)", fname, re.I)
+    if s_cur is None and m_fs:
+        s_cur = float(m_fs.group(1))
+    if s_cur is None:
+        m_tail = re.search(r"[-_](\d{5,7})(?:[-_.]|$)", fname)
+        if m_tail:
+            s_cur = float(m_tail.group(1))
+    saved_steps = int(s_cur) if s_cur is not None and s_cur > 0 else None
+
+    # 每轮更新步数：A) 当前步数/当前轮数  B) 计划总步数/计划轮数  C) 文件名同时含步数与轮数才配对
+    steps_per_epoch = None
+    spe_basis = ""
+    e_cur = _first_meta_number(meta, ("ss_epoch", "saved_epoch", "epoch"))
+    if s_cur is not None and s_cur > 0 and e_cur is not None and e_cur > 0 and (meta.get("ss_steps") is not None or meta.get("ss_epoch") is not None):
+        # 只有当 ss_steps / ss_epoch 内嵌键本身存在（而非文件名回退的 s_cur）时才用 A
+        s_meta = _first_meta_number(meta, ("ss_steps", "saved_steps"))
+        if s_meta is not None:
+            steps_per_epoch = s_meta / e_cur
+            spe_basis = f"内嵌步数 {_fmt_num(s_meta)} ÷ 内嵌轮数 {_fmt_num(e_cur)}"
+    if steps_per_epoch is None:
+        mx = _first_meta_number(meta, ("ss_max_train_steps", "max_train_steps"))
+        ep = _first_meta_number(meta, ("ss_num_epochs", "num_epochs", "max_train_epochs"))
+        if mx is not None and ep is not None and ep > 0:
+            steps_per_epoch = mx / ep
+            spe_basis = f"内嵌计划总步数 {_fmt_num(mx)} ÷ 内嵌计划轮数 {_fmt_num(ep)}"
+    if steps_per_epoch is None and fname:
+        m_s = re.search(r"[-_]step[-_]?(\d+)", fname, re.I)
+        m_e = re.search(r"[-_](?:e|epoch)[-_]?(\d+)(?![0-9])", fname, re.I)
+        if m_s and m_e:
+            fs_step = int(m_s.group(1))
+            fs_epoch = int(m_e.group(1))
+            if fs_step > 0 and fs_epoch > 0:
+                steps_per_epoch = fs_step / fs_epoch
+                spe_basis = f"文件名步数 {fs_step} ÷ 文件名轮数 {fs_epoch}"
+
+    bs_txt = f"批次 {_fmt_num(batch_size)}" + ("（未记录按 1 计）" if batch_assumed else "")
+    ga_txt = f"梯度累积 {_fmt_num(grad_accum)}" + ("（未记录按 1 计）" if ga_assumed else "")
+    epoch_samples = None
+    epoch_calc = ""
+    if steps_per_epoch is not None and steps_per_epoch > 0:
+        epoch_samples = steps_per_epoch * batch_size * grad_accum
+        epoch_calc = f"{spe_basis} × {bs_txt} × {ga_txt} ≈ {_fmt_num(round(epoch_samples))} 样本/轮"
+
+    all_sub_have_cnt = bool(subs) and all(s["img_count"] for s in subs)
+    if all_sub_have_cnt:
+        total_rec = sum(int(s["img_count"]) for s in subs)
+        images: int | None = total_rec
+        images_kind = "recorded"
+        images_label = "内嵌直接记录"
+        parts = " + ".join(f"{s['name']}: {s['img_count']} 张" for s in subs[:6])
+        calc = f"{parts} = {total_rec} 张（来自内嵌子集张数记录）"
+        if epoch_samples is None and repeat is not None:
+            epoch_samples = total_rec * repeat
+            epoch_calc = f"原图 {total_rec} 张 × repeat {repeat} = {_fmt_num(epoch_samples)} 样本/轮"
+    elif epoch_samples is not None and epoch_samples > 0 and repeat is not None and repeat > 0:
+        est = int(round(epoch_samples / repeat))
+        images = est if est > 0 else None
+        images_kind = "estimated" if est > 0 else "unknown"
+        images_label = "按步数推算" if est > 0 else "未记录"
+        calc = f"{epoch_calc}；原图张数 = 每轮样本 {_fmt_num(round(epoch_samples))} ÷ repeat {repeat} ≈ {est} 张"
+    elif epoch_samples is not None and epoch_samples > 0:
+        images = None
+        images_kind = "epoch_only"
+        images_label = "仅知每轮样本数"
+        calc = f"{epoch_calc}；repeat 未记录或各子集不一致，不折算原图张数"
+    else:
+        images = None
+        images_kind = "unknown"
+        images_label = "未记录"
+        calc = "内嵌字段与文件名中均缺少完整的张数记录或可配对的步数/轮数数字"
+
+    out_subs = []
+    for s in subs[:60]:
+        out_subs.append({
+            "name": s["name"],
+            "repeat": s["repeat"],
+            "img_count": s["img_count"],
+            "epoch_samples": (s["img_count"] * s["repeat"]) if (s["img_count"] and s["repeat"]) else None,
+        })
+
+    return {
+        "available": True,
+        "images": images,
+        "images_kind": images_kind,
+        "images_label": images_label,
+        "epoch_samples": int(round(epoch_samples)) if epoch_samples is not None and epoch_samples > 0 else None,
+        "batch_size": int(batch_size) if float(batch_size).is_integer() else batch_size,
+        "batch_assumed": batch_assumed,
+        "grad_accum": int(grad_accum) if float(grad_accum).is_integer() else grad_accum,
+        "grad_accum_assumed": ga_assumed,
+        "repeat": repeat,
+        "saved_steps": saved_steps,
+        "calc": calc,
+        "epoch_calc": epoch_calc,
+        "subsets": out_subs,
+    }
 
 
 def build_tag_insight(tags_info: dict[str, Any] | None) -> dict[str, Any]:
@@ -1195,44 +1610,14 @@ def build_training_panel(
     analysis: dict[str, Any],
     tags_info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    from .annotations import get_annotation
-    ann = get_annotation(model_path)
-    manual_cfg = ann.get("config_file") or ""
+    """训练页数据组装：严格只读当前 LoRA 内嵌元数据与权重张量结构，不读取任何外部配置。"""
+    groups = _build_rows(parsed_meta or {}, {}, analysis or {})
 
-    cands, active_cfg, kind, warn = discover_config_files(model_path, "" if manual_cfg == "none" else manual_cfg)
-    if manual_cfg == "none":
-        active_cfg = ""
-        kind = "disabled"
-        warn = ""
-    config_raw: dict[str, Any] = {}
-    config_error = ""
-    if active_cfg:
-        loaded, err = parse_config_file(active_cfg)
-        if err:
-            config_error = err
-        elif loaded is not None:
-            config_raw = loaded
-
-    config_flat = flatten_config(config_raw) if config_raw else {}
-    groups = _build_rows(parsed_meta or {}, config_flat, analysis or {})
-
-    # 检查 Alpha：若内嵌无 alpha 但配置有 alpha，概览里不硬塞，训练页里自然以「配置文件」来源展示。
-    arch_key = analysis.get("arch_key") or analysis.get("profile_id") or ""
-    checkup = build_checkup(arch_key, analysis.get("category") or "未分类", groups, analysis or {})
-
-    # 分桶与数据集
+    # 样本规模（只用内嵌字段与文件名数字推算有把握的数）与内嵌分桶
+    sample_scale = build_sample_scale(parsed_meta or {}, model_path)
     buckets = build_buckets(parsed_meta or {})
-    datasets = build_dataset_summary(parsed_meta or {}, config_raw, _get_row_any([r for g in groups for r in g["rows"]], "batch_size"))
+    datasets = build_dataset_summary(parsed_meta or {}, {}, _get_row_any([r for g in groups for r in g["rows"]], "batch_size"))
     tag_insight = build_tag_insight(tags_info)
-
-    extra_tips: list[str] = []
-    mg = analysis.get("module_groups") or {}
-    if int(mg.get("llm_adapter") or 0) > 0:
-        extra_tips.append(
-            f"检测到训练了 Anima LLM 条件器（llm_adapter，共 {mg['llm_adapter']} 个模块）。官方文档建议 llm_adapter_lr=0 以冻结文本理解层，若你专门训练了条件器请确认学习率设置。"
-        )
-    if analysis.get("patch_kind") == "Anima-LLLite":
-        extra_tips.append("此为 Anima LLLite 控制补丁，推理时请放入 models/model_patches 并使用 Load Model Patch 节点加载，而非标准 LoRA Loader。")
 
     return {
         "ok": True,
@@ -1242,17 +1627,18 @@ def build_training_panel(
         "arch_family": analysis.get("arch_family") or analysis.get("base_arch_family") or "",
         "display_subnote": analysis.get("display_subnote") or "",
         "patch_kind": analysis.get("patch_kind") or "",
-        "extra_tips": extra_tips,
-        "config_file": active_cfg,
-        "config_file_name": os.path.basename(active_cfg) if active_cfg else "",
-        "config_source_kind": kind,
-        "config_candidates": cands,
-        "config_error": config_error,
-        "config_warning": warn,
-        "config_key_count": len(config_flat),
+        "extra_tips": [],
+        "config_file": "",
+        "config_file_name": "",
+        "config_source_kind": "disabled",
+        "config_candidates": [],
+        "config_error": "",
+        "config_warning": "",
+        "config_key_count": 0,
         "meta_key_count": len([k for k, v in (parsed_meta or {}).items() if _is_present(v)]),
         "groups": groups,
-        "checkup": checkup,
+        "checkup": {"metrics": [], "reference": None},
+        "sample_scale": sample_scale,
         "buckets": buckets,
         "datasets": datasets,
         "tag_insight": tag_insight,
@@ -1260,4 +1646,21 @@ def build_training_panel(
         "module_groups": analysis.get("module_groups") or {},
         "base_family": analysis.get("base_family") or "",
         "network_type": analysis.get("network_type") or "",
+        "analysis": {
+            "rank": analysis.get("rank"),
+            "rank_mixed": analysis.get("rank_mixed"),
+            "alpha": analysis.get("alpha"),
+            "alpha_source": analysis.get("alpha_source"),
+            "dtype_counts": analysis.get("dtype_counts") or {},
+            "dtype_params": analysis.get("dtype_params") or {},
+            "adapter_param_count": analysis.get("adapter_param_count"),
+            "adapter_param_text": analysis.get("adapter_param_text"),
+            "total_param_count": analysis.get("total_param_count"),
+            "total_param_text": analysis.get("total_param_text"),
+            "tensor_count": analysis.get("tensor_count"),
+            "conv_module_count": analysis.get("conv_module_count"),
+            "has_conv_lora": analysis.get("has_conv_lora"),
+            "is_adapter": analysis.get("is_adapter"),
+            "network_evidence": analysis.get("network_evidence") or [],
+        },
     }

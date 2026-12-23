@@ -664,7 +664,7 @@ def resolve_train_base(
             "confidence": "low",
             "is_special": True,
         })
-        info["evidence"].append(f"内嵌未写 ss_sd_model_name；仅依据 LoRA 文件名「{base_name_only}」中的特征词弱推测可能训练于 {name}（建议手动确认或哈希反查）")
+        info["evidence"].append(f"内嵌未写 ss_sd_model_name；仅依据 LoRA 文件名「{base_name_only}」中的特征词弱推测可能训练于 {name}")
         if cand_hash:
             info["evidence"].append(f"内嵌存在训练底模哈希（{cand_hash[:12]}…），可点击「底模哈希反查」获得确定结果")
         return name, info

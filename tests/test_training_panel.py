@@ -79,26 +79,24 @@ def test_same_stem_precedence_and_crowded_folder_guard_and_none_disable(tmp_path
     (tmp_path / "hero.yaml").write_text("lr: 0.0001\n", encoding="utf-8")
     (tmp_path / "adapter_config.json").write_text(json.dumps({"r": 8, "lora_alpha": 16}), encoding="utf-8")
 
-    # 同名配置优先于 adapter_config.json
-    cands, active, kind, _ = discover_config_files(str(m), "")
-    assert kind == "same_stem" and active.endswith("hero.yaml")
-    assert len(cands) >= 2
-
-    # 手动选择 adapter_config.json
+    # 单文件原则：即使旁边存在同名 yaml 与 adapter_config.json，训练页也绝不读取外部配置
     panel_manual = build_training_panel(str(m), {}, fake_analysis(), None)
-    assert panel_manual["config_file_name"] == "hero.yaml"
+    assert panel_manual["config_file"] == "" and panel_manual["config_source_kind"] == "disabled"
 
-    # 设置 config_file="none" 强制不关联
+    # 无论 annotation 中历史 config_file 值为何，均不影响纯内嵌参数面板
     update_annotation(str(m), config_file="none")
     panel_none = build_training_panel(str(m), {"ss_network_dim": "16"}, fake_analysis(), None)
     assert panel_none["config_source_kind"] == "disabled" and panel_none["config_file"] == ""
     r_dim = find_row(panel_none, "dim")
     assert r_dim is not None and r_dim["source"] == "meta"
+    assert find_row(panel_none, "lr") is None, "旁车 yaml 的 lr 不得出现在训练参数面板中"
 
-    # 清除恢复自动
+    # 清除恢复自动（同样只读内嵌）
     update_annotation(str(m), config_file="")
-    panel_re = build_training_panel(str(m), {}, fake_analysis(), None)
-    assert panel_re["config_source_kind"] == "same_stem"
+    panel_re = build_training_panel(str(m), {"lr": "0.0003"}, fake_analysis(), None)
+    assert panel_re["config_source_kind"] == "disabled"
+    r_lr2 = find_row(panel_re, "lr")
+    assert r_lr2 is not None and "0.0003" in r_lr2["value_text"] and r_lr2["source"] == "meta"
 
     # 拥挤文件夹（同目录 >5 个模型）不自动套用通用 adapter_config.json
     sub = tmp_path / "crowded"
@@ -136,24 +134,23 @@ my_custom_unusual_param = 123
     }
     a = fake_analysis("SD1", "SD 1.5")
     panel = build_training_panel(str(m), meta, a, None)
-    assert panel["config_error"] == "" and panel["config_source_kind"] == "same_stem"
+    assert panel["config_error"] == "" and panel["config_source_kind"] == "disabled"
 
     r_lr = find_row(panel, "lr")
-    assert r_lr is not None and r_lr["source"] == "both" and not r_lr["has_conflict"]
+    assert r_lr is not None and r_lr["source"] == "meta"
 
     r_alpha = find_row(panel, "alpha")
-    assert r_alpha is not None and r_alpha["has_conflict"] is True and r_alpha["source"] == "meta"
-    assert r_alpha["conflict_text"], "冲突备注不能为空"
-    assert "16" in r_alpha["conflict_text"]
+    assert r_alpha is not None and r_alpha["has_conflict"] is False and r_alpha["source"] == "meta"
+    assert "32" in r_alpha["value_text"], "内嵌 alpha=32 不得被旁车 toml 的 16 覆盖"
 
     r_accum = find_row(panel, "grad_accum")
-    assert r_accum is not None and r_accum["source"] == "config"
+    assert r_accum is None, "内嵌未记录梯度累积时不得从旁车 toml 补入"
 
-    # 未知键也保留展示（在 7 组之一中出现）
+    # 旁车配置中的未知自定义键不进入面板
     flat_unknown_present = any(
         (r.get("raw") == 123 or r.get("value_text") == "123") for r in rows_of(panel)
     )
-    assert flat_unknown_present, "配置中的未知自定义字段也应保留展示"
+    assert not flat_unknown_present, "旁车配置文件中的字段不应混入纯内嵌参数面板"
 
     # AI-Toolkit 风格 YAML 拍平（嵌套 config.train / network / model）
     ait = tmp_path / "krea_run.yaml"
@@ -197,11 +194,23 @@ def test_peft_adapter_config_r_lora_alpha(tmp_path):
         encoding="utf-8",
     )
     panel = build_training_panel(str(m), {}, fake_analysis("MOSS-Image", "MOSS-Image"), None)
-    assert panel["config_source_kind"] == "auto_common"
-    r_dim = find_row(panel, "dim")
-    assert r_dim is not None and "64" in r_dim["value_text"] and r_dim["source"] == "config"
-    r_alpha = find_row(panel, "alpha")
-    assert r_alpha is not None and "64" in r_alpha["value_text"]
+    assert panel["config_source_kind"] == "disabled"
+    # 旁车 adapter_config.json 中的 r=64 / alpha=64 不被读取；dim 只来自 fake_analysis 张量实测 rank=16
+    r_dim_infer = find_row(panel, "dim")
+    assert r_dim_infer is not None and r_dim_infer["source"] == "infer" and "16" in r_dim_infer["value_text"]
+    assert find_row(panel, "alpha") is None
+
+    # MOSS / 非 Kohya 训练器的内嵌非 ss_ 键（r / lora_alpha 等）从文件自身内嵌 metadata 正常读出
+    panel2 = build_training_panel(
+        str(m),
+        {"r": "32", "lora_alpha": "16", "learning_rate": "5e-5"},
+        fake_analysis("MOSS-Image", "MOSS-Image"),
+        None,
+    )
+    r_dim2 = find_row(panel2, "dim")
+    r_alpha2 = find_row(panel2, "alpha")
+    assert r_dim2 is not None and "32" in r_dim2["value_text"] and r_dim2["source"] == "meta"
+    assert r_alpha2 is not None and "16" in r_alpha2["value_text"] and r_alpha2["source"] == "meta"
 
 
 def test_checkup_adamw_vs_adaptive_muon_alpha_ratio_and_distill():

@@ -152,7 +152,8 @@ def test_anima_kohya_flat_and_lllite(iso_dir):
     assert a["category"] == "工具增强"
     assert "LLLite" in a["network_type"]
     tp = dispatch_api("training/get", {"path": str(p)})
-    assert any("model_patches" in t or "Load Model Patch" in t for t in tp.get("extra_tips", []))
+    assert tp.get("ok") is True
+    assert tp.get("extra_tips") == [], "训练页不再输出提示/建议话术（LLLite 加载位置由前端客观标签展示）"
 
 
 def test_llm_adapter_group_and_tip(iso_dir):
@@ -168,7 +169,8 @@ def test_llm_adapter_group_and_tip(iso_dir):
     p = iso_dir / "anima_llm_test.safetensors"
     _write_safetensors(p, e, {"ss_base_model_version": "Anima"})
     tp = dispatch_api("training/get", {"path": str(p)})
-    assert any("llm_adapter_lr" in t for t in tp.get("extra_tips", []))
+    assert tp.get("ok") is True and tp.get("extra_tips") == []
+    assert (tp.get("module_groups") or {}).get("llm_adapter") == 2
 
 
 # ---------------- 3. Klein 4B/9B、Flux.2 D 与普通 Flux.1 不误判 ----------------
@@ -239,12 +241,12 @@ def test_train_base_priority_and_tuned_catalog(iso_dir):
     assert a["train_base_info"]["is_special"] is True
     assert a["train_base_info"]["source"] == "stated_sd_name"
 
-    # 优先级：旁车配置高于内嵌（写入同名 yaml）
+    # 单文件原则：旁车同名 yaml 不参与训练基底识别，仍以内嵌 ss_sd_model_name 为准
     cfg_p = iso_dir / "my_character_wai_v11.yaml"
     cfg_p.write_text('model:\n  name_or_path: "D:/ckpts/NoobAI-XL-Vpred-v1.0.safetensors"\n', encoding="utf-8")
     info2 = inspect_file(str(p))
-    assert "NoobAI-XL" in info2["analysis"]["train_base"]
-    assert info2["analysis"]["train_base_info"]["source"] == "config"
+    assert "NoobAI-XL" not in info2["analysis"]["train_base"]
+    assert info2["analysis"]["train_base_info"]["source"] != "config"
 
     # 优先级：手动指定高于一切，且持久化到 annotations.json，不修改模型文件
     sha_before = hashlib.sha256(p.read_bytes()).hexdigest()

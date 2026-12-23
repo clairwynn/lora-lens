@@ -7,9 +7,13 @@ export const state = {
   descriptions: {},
   items: new Map(),   // path -> item
   order: [],          // paths in queue order
+  sources: [],        // 已导入过的来源文件夹
   activePath: null,
   activeTab: 'overview',
   queueFilter: '',
+  queueGroupBy: 'none',
+  historyBack: [],
+  recentPaths: [],
   ready: false,
 };
 
@@ -24,6 +28,7 @@ export function createItemShell(path) {
     loading: true,
     error: null,
     info: null,
+    _skipAutoOnline: false,
     editMeta: {},
     savedMeta: {},
     editorMode: 'table',

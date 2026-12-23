@@ -127,7 +127,7 @@ FIELD_LABELS = {
 
 FIELD_DESCRIPTIONS = {
     "ss_network_dim": "LoRA 的网络秩（Rank/Dim）。数值越大容量越高，文件也越大；常见为 8、16、32、64。",
-    "ss_network_alpha": "LoRA 缩放系数 Alpha。推理时等效缩放约为 Alpha ÷ Dim，通常建议 Alpha ≤ Dim（如 Dim=32, Alpha=16）。",
+    "ss_network_alpha": "LoRA 缩放系数 Alpha。推理时的等效缩放系数为 Alpha ÷ Dim。",
     "ss_network_module": "训练时使用的网络模块类，例如 networks.lora（标准 LoRA）或 LyCORIS 模块。",
     "ss_network_args": "训练器的附加网络参数（JSON 字符串），如 conv_dim、conv_alpha、dropout 等。",
     "ss_base_model_version": "训练所用的基础底模版本，如 sd_v1、sdxl_base_v0-9、sdxl_base_v1-0 或自定义底模标识。",

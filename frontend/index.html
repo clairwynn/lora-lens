@@ -10,7 +10,8 @@
   <!--LENS_BOOTSTRAP-->
 </head>
 <body>
-  <div class="app-shell">
+  <div class="app-root">
+  <div class="app-shell" id="app-shell">
     <!-- 左侧毛玻璃侧边栏 -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
@@ -41,6 +42,15 @@
         </div>
       </div>
 
+      <div class="queue-tools-row">
+        <div class="seg-mini" id="queue-group-seg" role="group" aria-label="队列分组方式">
+          <button type="button" class="seg-mini-btn active" data-qgroup-mode="none" title="平铺显示">平铺</button>
+          <button type="button" class="seg-mini-btn" data-qgroup-mode="family" title="按底模家族分组">家族</button>
+          <button type="button" class="seg-mini-btn" data-qgroup-mode="category" title="按用途分类分组">分类</button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm queue-more-btn" id="btn-queue-more" title="队列整理与来源文件夹管理" aria-label="队列整理菜单">⋯</button>
+      </div>
+
       <div class="queue-list" id="queue-list" aria-label="模型队列"></div>
 
       <div class="sidebar-footer">
@@ -54,6 +64,7 @@
           </button>
         </div>
       </div>
+      <div class="sidebar-resizer" id="sidebar-resizer" title="拖动调整侧边栏宽度" role="separator" aria-orientation="vertical"></div>
     </aside>
 
     <!-- 右侧主工作区 -->
@@ -69,10 +80,13 @@
         </div>
         <div class="subbar-right" id="subbar-right"></div>
       </div>
+      <div class="workspace-bar" id="workspace-bar" hidden></div>
       <div class="content-scroll" id="content-scroll">
         <div class="content-container" id="content"></div>
       </div>
     </main>
+  </div>
+  <footer class="statusbar" id="statusbar" hidden></footer>
   </div>
 
   <!-- 全屏拖放遮罩提示 -->

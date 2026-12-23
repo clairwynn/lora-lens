@@ -127,7 +127,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "lr": (1e-5, 1e-4),
         "dim": (16, 64),
         "steps": (800, 3000),
-        "note": "Anima DiT 28 块（hidden 2048），官方默认 linear: 32、alpha: 32。官方微调建议从低 lr（2e-5 起）并冻结 LLM 条件器（llm_adapter_lr=0）起步；AI-Toolkit 示例常用 1e-4。提示词：半角空格分隔不用下划线（score_* 除外），画师名前加 @，安全标签 safe/sensitive/nsfw/explicit。",
+        "note": "Anima DiT 28 块（hidden 2048）。提示词：半角空格分隔不用下划线（score_* 除外），画师名前加 @，安全标签 safe/sensitive/nsfw/explicit。",
         "source_note": "来源：AI-Toolkit Anima 文档（ostris.com/docs/ai-toolkit/models/anima）与 CircleStone/Comfy Org 官方训练说明；区间含社区微调常见值，非硬性标准。",
     },
     "Anima Turbo": {
@@ -135,7 +135,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "lr": (1e-5, 8e-5),
         "dim": (16, 64),
         "steps": (800, 3000),
-        "note": "Anima Turbo 为 28 块蒸馏加速版，推理 CFG 约 1、8~12 步出图（CivitAI 采样参考 steps 默认 8）。训练 LoRA 时若希望保留 Turbo 加速能力，建议验证低步数低 CFG 下效果。",
+        "note": "Anima Turbo 为 28 块蒸馏加速版，蒸馏少步采样结构（CivitAI 采样参考 steps 默认 8）。",
         "source_note": "来源：CivitAI Anima Turbo 官方底模采样参数（cfg 1~2 默认 1，steps 1~15 默认 8）与 Anima 基础训练参数。",
     },
     "Z-Image": {
@@ -144,7 +144,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "dim": (16, 64),
         "steps": (1000, 3000),
         "note": "Z-Image 为 6.15B 单流 S3-DiT（30 个主层 layers.0~29 + 2 noise_refiner + 2 context_refiner，hidden 3840，文本编码 Qwen3-4B，VAE 同 Flux.1）。Base 支持 CFG（CivitAI 采样参考 cfg 默认 4、steps 默认 20），适合标准 LoRA 微调。",
-        "source_note": "来源：CivitAI ZImageBase 官方参数与 AI-Toolkit / DiffSynth-Studio Z-Image 文档（训练 lr 为社区常见参考区间）。",
+        "source_note": "来源：CivitAI ZImageBase 官方参数与 AI-Toolkit / DiffSynth-Studio Z-Image 文档。",
     },
     "Z-Image Turbo": {
         "label": "Z-Image Turbo（蒸馏版）",
@@ -159,8 +159,8 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "lr": (3e-5, 2e-4),
         "dim": (16, 64),
         "steps": (1000, 3000),
-        "note": "Klein 4B 为 5 双流 + 20 单流块（hidden 3072，文本编码 Qwen3-4B），Klein 9B 为 8 双流 + 24 单流块（hidden 4096，文本编码 Qwen3-8B），二者 LoRA 不互通；Klein 无 guidance 嵌入。官方训练建议基于 -base 未蒸馏版进行（CivitAI 官方采样参考 -base：cfg 7、steps 30；蒸馏版：cfg 1、steps 8 左右）。",
-        "source_note": "来源：AI-Toolkit flux2_klein_4b / flux2_klein_9b 配置与 SimpleTuner FLUX.2 文档（lr 为常见社区微调参考区间，非官方硬性标准）。",
+        "note": "Klein 4B 为 5 双流 + 20 单流块（hidden 3072，文本编码 Qwen3-4B），Klein 9B 为 8 双流 + 24 单流块（hidden 4096，文本编码 Qwen3-8B），二者 LoRA 不互通；Klein 无 guidance 嵌入。",
+        "source_note": "来源：AI-Toolkit flux2_klein_4b / flux2_klein_9b 配置与 SimpleTuner FLUX.2 文档。",
     },
     "Flux.3 Klein": {
         "label": "Flux.3 Klein",
@@ -168,7 +168,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "dim": (16, 64),
         "steps": (1000, 3000),
         "note": "Flux.3 Image Klein（5.6B DiT + Qwen3-VL-4B 文本编码器），官方训练支持挂在 Flux.3 Klein-base（CivitAI 官方采样参考 cfg 默认 3.5、steps 默认 50，AI-Toolkit flux3 示例 steps 28）。",
-        "source_note": "来源：CivitAI Flux.3 Klein-base 官方参数与 AI-Toolkit ARCH_REGISTRY（flux3）示例配置（lr 为社区参考区间）。",
+        "source_note": "来源：CivitAI Flux.3 Klein-base 官方参数与 AI-Toolkit ARCH_REGISTRY（flux3）示例配置。",
     },
     "Qwen 2.1": {
         "label": "Qwen 2.1（7B DiT）",
@@ -176,7 +176,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "dim": (16, 64),
         "steps": (1000, 3000),
         "note": "Qwen 2.1 为 7B DiT + Qwen3-VL 文本编码器（Qwen Research 非商用许可），与 Qwen 一代 20B 架构不同。CivitAI 采样参考：cfg 范围 0~30 默认 1、steps 1~150 默认 25（Turbo 版 cfg 1）。",
-        "source_note": "来源：CivitAI Qwen 2.1 官方 baseModelSupport 参数（训练 lr 为通用 DiT 微调社区参考区间）。",
+        "source_note": "来源：CivitAI Qwen 2.1 官方 baseModelSupport 参数。",
     },
     "AuraFlow": {
         "label": "AuraFlow / Pony V7",
@@ -184,7 +184,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "dim": (8, 128),
         "steps": (800, 10000),
         "note": "注意：Pony V7 自发布起改用 AuraFlow 架构（约 7B DiT，CivitAI AIR 段也是 auraflow），与 SDXL 架构的 Pony V6（标签 Pony）权重完全不兼容！推理参考分辨率 768~1536、步数 30~50、CFG 3.5~4。",
-        "source_note": "来源：SimpleTuner AuraFlow 训练文档（AdamW lr 参考约 1e-4~2.5e-4、Lion 约 4e-5）与 Pony V7 官方架构说明。",
+        "source_note": "来源：SimpleTuner AuraFlow 训练文档与 Pony V7 官方架构说明。",
     },
     "HiDream": {
         "label": "HiDream",
@@ -192,7 +192,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "dim": (16, 64),
         "steps": (800, 3000),
         "note": "AI-Toolkit hidream 架构采样参考 steps 28、cfg 5（CivitAI HiDream 标签支持本地 LORA）。",
-        "source_note": "来源：AI-Toolkit ARCH_REGISTRY（hidream）默认采样参数；训练 lr/dim 为通用 DiT 微调参考区间。",
+        "source_note": "来源：AI-Toolkit ARCH_REGISTRY（hidream）默认采样参数。",
     },
     "HiDream-O1": {
         "label": "HiDream-O1",
@@ -208,7 +208,7 @@ REFERENCE_PROFILES: dict[str, dict[str, Any]] = {
         "dim": (16, 64),
         "steps": (800, 3000),
         "note": "百度 ERNIE-Image 8B（AI-Toolkit arch: ernie_image），官方支持本地 LORA 与 training。CivitAI 采样参考 Ernie cfg 4、steps 20；Ernie Turbo cfg 1、steps 8。",
-        "source_note": "来源：CivitAI Ernie 官方参数与 AI-Toolkit ARCH_REGISTRY（ernie_image）；lr 为通用 DiT 参考区间。",
+        "source_note": "来源：CivitAI Ernie 官方参数与 AI-Toolkit ARCH_REGISTRY（ernie_image）。",
     },
     "Fibo 2.0": {
         "label": "Fibo 2.0",
@@ -485,7 +485,7 @@ def _has_any(t: str, words: Iterable[str]) -> bool:
 def family_from_text(text: str, allow_short_qwen: bool = False) -> dict[str, Any] | None:
     """从文本（元数据字段值、文件名、model.arch、在线标签）识别底模家族。
 
-    返回 base_family（严格官方标签原名）、arch_family（内部结构互通族）、arch_key（参考区间键）。
+    返回 base_family（严格官方标签原名）、arch_family（内部结构互通族）、arch_key。
     """
     raw = str(text or "").strip()
     if not raw:
@@ -940,7 +940,7 @@ def identify_base_profile(
         sub_evs = ["识别为 Anima LLLite 控制补丁（kohya ControlNet-LLLite），非标准低秩 LoRA"]
         if "lllite" in fname_ll:
             sub_evs.append(f"文件名含 lllite：{fname}")
-        sub_evs.append("建议放入 ComfyUI/models/model_patches/ 并使用 Load Model Patch（ModelPatchLoader）节点加载")
+        sub_evs.append("加载位置：ComfyUI/models/model_patches/（Load Model Patch 节点）")
         sub_evs.append("LoRA 权重键结构与 28 块 Anima 主干对应，徽章归属官方标签 Anima")
         return _mk_out("Anima", "Anima", "Anima", "high", sub_evs, subnote="LLLite", variant="LLLite")
 

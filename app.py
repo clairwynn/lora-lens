@@ -130,6 +130,12 @@ def _bind_native_drop(window) -> None:
 
     def _on_drop(event):
         try:
+            # 先立刻让前端收起拖拽蒙层，再导入解析出的本地路径，避免蒙层残留
+            window.evaluate_js(
+                "document.body.classList.remove('is-dragover','native-dragging');"
+                "var _d=document.getElementById('drop-overlay');if(_d){_d.hidden=true;_d.style.display='none';_d.classList.remove('visible','show','active');}"
+                "if(window.LensApp&&window.LensApp.hideDropOverlay){window.LensApp.hideDropOverlay();}"
+            )
             dt = (event or {}).get("dataTransfer") or {}
             files = dt.get("files") or []
             paths: list[str] = []
@@ -138,9 +144,8 @@ def _bind_native_drop(window) -> None:
                     p = f.get("pywebviewFullPath")
                     if p and p not in paths:
                         paths.append(p)
-            if paths:
-                payload = json.dumps(paths, ensure_ascii=False)
-                window.evaluate_js(f"window.LensApp && window.LensApp.onNativeDrop({payload});")
+            payload = json.dumps(paths, ensure_ascii=False)
+            window.evaluate_js(f"window.LensApp && window.LensApp.onNativeDrop({payload});")
         except Exception as exc:
             print("[LoRALens] drop handler error:", exc)
 

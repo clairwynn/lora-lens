@@ -1,625 +1,892 @@
-// 训练参数专页：7 组手风琴参数 + 来源合并冲突 + 参考区间体检 + 下半部分分桶与标签训练量透视
-
+// 训练参数专页：内嵌参数与样本规模 | 能量与精度 | 结构解剖 | 版本对比
+// 只展示 LoRA 文件自身的内嵌字段与当前文件权重张量实测结果，只报客观数值与结构事实。
 import { icon } from './icons.js';
-import { escapeHtml, escapeAttr, toast, openModal } from './ui.js';
+import { escapeHtml, escapeAttr } from './ui.js';
 import { api } from './api.js';
 import { state } from './state.js';
-import { familyBadgeClass, categoryBadgeClass, openCategoryModal, openFamilyModal, openTrainBaseModal, trainBaseChipClass, baseHashQuickBtnHtml, baseHashInlineResultHtml, runBaseHashQuickLookup, bindBaseHashInlineActions } from './taxonomy.js';
+import { openCategoryModal, openFamilyModal, openTrainBaseModal, categoryBadgeClass, familyBadgeClass, trainBaseChipClass } from './taxonomy.js';
 
-const SOURCE_BADGE = {
-  meta: '<span class="badge badge-green tr-src-badge">内嵌元数据</span>',
-  both: '<span class="badge badge-mint tr-src-badge">内嵌+配置</span>',
-  config: '<span class="badge badge-blue tr-src-badge">配置文件</span>',
-  infer: '<span class="badge badge-gray tr-src-badge">结构推断</span>',
+function baseName(p) {
+  const s = String(p || '');
+  const i = Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/'));
+  return i >= 0 ? s.slice(i + 1) : s;
+}
+
+function shortText(s, maxLen) {
+  const str = String(s || '');
+  return str.length > maxLen ? str.slice(0, maxLen - 1) + '…' : str;
+}
+
+// 异步数据返回时校验当前训练视图是否仍为激活状态且容器仍挂载在 DOM 中
+function isViewAlive(item, root) {
+  return !!root && root.isConnected && state.activePath === item.path && state.activeTab === 'training';
+}
+
+const SOURCE_LABELS = {
+  meta: '内嵌',
+  infer: '张量实测',
+  config: '内嵌',
 };
 
-const GROUP_IDS = ['network', 'optim', 'steps', 'dataset', 'tags', 'noise', 'other'];
-
-function getFilter(item) {
-  if (!item._trainingFilter) item._trainingFilter = { source: 'all', query: '', tagSort: 'count', tagQuery: '' };
-  if (item._trainingFilter.tagQuery === undefined) item._trainingFilter.tagQuery = '';
-  return item._trainingFilter;
+function formatVal(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'boolean') return val ? 'true' : 'false';
+  if (typeof val === 'object') return JSON.stringify(val);
+  const s = String(val);
+  return s.length > 96 ? s.slice(0, 96) + '…' : s;
 }
 
-function isGroupOpen(item, groupId, idx) {
-  if (item._trOpenGroups && Object.prototype.hasOwnProperty.call(item._trOpenGroups, groupId)) {
-    return !!item._trOpenGroups[groupId];
+function numText(v, digits = 4) {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v === 'number') {
+    if (Number.isInteger(v)) return v.toLocaleString();
+    return Number(v.toFixed(digits)).toString();
   }
-  // 默认展开前 2 个核心组
-  return idx < 2;
+  return String(v);
 }
 
-export function renderTrainingView(container, item, ctx) {
-  const info = item.info;
-  if (!info || !container) return;
-  const a = info.analysis || {};
-  const cache = item._trainingPanelCache;
+function badgeSource(row) {
+  if (row.source === 'infer') return '<span class="tiny tertiary" style="font-size:10.5px;white-space:nowrap;">张量实测</span>';
+  if (row.source_label === '内嵌配置') return '<span class="tiny tertiary" style="font-size:10.5px;white-space:nowrap;" title="来自文件内嵌配置对象">内嵌配置</span>';
+  return '';
+}
 
-  if (!cache || cache.infoRef !== info) {
-    if (!item._trainingLoading) {
-      item._trainingLoading = true;
-      item._trainingPanelError = '';
-      api('training/get', { path: item.path }).then(res => {
-        item._trainingLoading = false;
-        if (res && res.ok !== false) {
-          item._trainingPanelCache = { data: res, infoRef: item.info };
-        } else {
-          item._trainingPanelError = (res && res.error) || '读取失败';
-        }
-        rerenderIfActive(item, ctx);
-      }).catch(e => {
-        item._trainingLoading = false;
-        item._trainingPanelError = e.message || String(e);
-        rerenderIfActive(item, ctx);
-      });
-    }
-  }
-
-  const data = item._trainingPanelCache && item._trainingPanelCache.infoRef === info ? item._trainingPanelCache.data : null;
-  const filter = getFilter(item);
-  const cat = a.category || '未分类';
-
-  const headerHtml = `
-    <div class="card" style="padding:14px 18px;margin-bottom:12px;">
-      <div class="flex wrap gap-8" style="align-items:center;justify-content:space-between;">
-        <div class="flex wrap gap-6" style="align-items:center;">
-          <span class="fam-sub-wrap"><span class="badge ${familyBadgeClass(a.base_family)} tr-click-badge" id="tr-badge-fam" title="点击指定底模家族（官方标签）或查看推断依据">${escapeHtml(a.base_family || '未知架构')}${icon('edit', 11)}${a.display_subnote ? `<span class="fam-sub">${escapeHtml(a.display_subnote)}</span>` : ''}</span></span>
-          <span class="badge ${categoryBadgeClass(cat)} tr-click-badge" id="tr-badge-cat" title="点击修改用途分类（本地记忆）">${escapeHtml(cat)}${icon('edit', 11)}</span>
-          <span class="badge badge-gray">${escapeHtml(a.network_type || '')}</span>
-          <button type="button" class="train-base-chip ${trainBaseChipClass(a.train_base_info || {}, a.train_base || '')}" id="tr-badge-train-base" title="训练基底（特调 Checkpoint），点击编辑或按底模哈希反查" style="font-size:11px;padding:2px 9px;">
-            <span class="tb-dot"></span><span style="max-width:220px;overflow:hidden;text-overflow:ellipsis;">${a.train_base ? `训练基底：${escapeHtml(a.train_base)}` : '设置训练基底'}</span>
-          </button>
+function renderRowHtml(row) {
+  const hasKv = Array.isArray(row.kv) && row.kv.length > 0;
+  const hasFullMore = row.full_value_text && row.full_value_text !== row.value_text && !row.kv;
+  const hasDetail = hasKv || !!row.extra_note || !!row.hint || hasFullMore || !!row.conflict_text;
+  const valText = row.value_text || formatVal(row.value);
+  const fullTip = (row.full_value_text && row.full_value_text.length <= 600) ? row.full_value_text : valText;
+  return `
+    <div class="tr-row ${hasDetail ? 'expandable' : ''}" data-row-canon="${escapeAttr(row.canonical || '')}" data-row-key="${escapeAttr(row.key || '')}">
+      <div class="tr-row-main">
+        <div class="tr-row-label-wrap">
+          <span class="tr-row-label" title="${escapeAttr(row.hint || row.label)}">${escapeHtml(row.label)}</span>
+          ${row.source_field_key && row.source_field_key !== row.label ? `<span class="tiny tertiary mono tr-key-hint">${escapeHtml(row.source_field_key)}</span>` : ''}
         </div>
-        <div class="flex wrap gap-6" style="align-items:center;">
-          <button class="btn btn-outline btn-sm" type="button" id="tr-add-compare">${icon('columns', 13)}加入对比</button>
-          <button class="btn btn-secondary btn-sm" type="button" id="tr-pick-config">${icon('file-text', 13)}关联配置文件…</button>
+        <div class="tr-row-right">
+          <span class="tr-row-value" title="${escapeAttr(fullTip)}">${escapeHtml(valText)}</span>
+          ${badgeSource(row)}
+          ${hasDetail ? `<span class="tr-caret">›</span>` : '<span style="width:12px;"></span>'}
         </div>
       </div>
-      ${data ? renderConfigBarHtml(data, item) : ''}
+      <div class="tr-row-detail" hidden>
+        ${row.hint ? `<div class="tiny muted" style="line-height:1.6;margin-bottom:6px;">${escapeHtml(row.hint)}</div>` : ''}
+        ${hasFullMore ? `<div class="tiny mono tertiary" style="line-height:1.6;margin-bottom:6px;word-break:break-all;max-height:180px;overflow:auto;">${escapeHtml(row.full_value_text)}</div>` : ''}
+        ${row.extra_note ? `<div class="tiny tertiary mono" style="line-height:1.6;margin-bottom:6px;word-break:break-all;">${escapeHtml(row.extra_note)}</div>` : ''}
+        ${row.conflict_text ? `<div class="tiny mono tertiary" style="line-height:1.6;margin-bottom:6px;word-break:break-all;">${escapeHtml(row.conflict_text)}</div>` : ''}
+        ${hasKv ? `
+          <div class="kv-mini-table">
+            ${row.kv.slice(0, 80).map(kv => `<div class="kv-row" style="padding:4px 0;"><span class="kv-key mono small">${escapeHtml(String(kv.k ?? kv.key ?? ''))}</span><span class="kv-val mono small" style="text-align:right;word-break:break-all;max-width:68%;">${escapeHtml(String(kv.v !== undefined ? kv.v : (kv.value ?? '')))}</span></div>`).join('')}
+          </div>
+        ` : ''}
+      </div>
     </div>
   `;
+}
 
-  if (!data) {
-    container.innerHTML = `
-      ${headerHtml}
-      <div class="card empty-state" style="padding:38px 20px;">
-        ${item._trainingPanelError
-          ? `<div style="color:var(--red);font-weight:600;">读取训练参数失败：${escapeHtml(item._trainingPanelError)}</div><button class="btn btn-primary btn-sm mt-12" type="button" id="tr-retry-btn">重试</button>`
-          : `<div class="flex gap-8 small muted" style="justify-content:center;"><span class="spinner"></span>正在汇总内嵌参数、旁车配置与结构信息…</div>`}
-      </div>
+function bindRowExpansion(root) {
+  root.querySelectorAll('.tr-row.expandable').forEach(el => {
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('button, a')) return;
+      const det = el.querySelector('.tr-row-detail');
+      const caret = el.querySelector('.tr-caret');
+      if (!det) return;
+      det.hidden = !det.hidden;
+      if (caret) caret.textContent = det.hidden ? '›' : '⌄';
+    });
+  });
+}
+
+function renderSampleScaleCard(ss) {
+  if (!ss) return '';
+  const hasImgs = ss.images !== null && ss.images !== undefined;
+  let mainHtml = '';
+  if (hasImgs) {
+    mainHtml = `
+      <div class="ss-main-num">${numText(ss.images)}<span class="ss-unit">张</span></div>
+      <div class="ss-main-sub">${escapeHtml(ss.images_label || '样本规模')}</div>
     `;
-    bindHeaderEvents(container, item, ctx, data);
-    container.querySelector('#tr-retry-btn')?.addEventListener('click', () => {
-      item._trainingPanelError = '';
-      item._trainingPanelCache = null;
-      renderTrainingView(container, item, ctx);
-    });
-    return;
+  } else if (ss.images_kind === 'epoch_only' && ss.epoch_samples !== null && ss.epoch_samples !== undefined) {
+    mainHtml = `
+      <div class="ss-main-num">${numText(ss.epoch_samples)}<span class="ss-unit">/ 轮</span></div>
+      <div class="ss-main-sub">每轮样本数（原图张数未记录）</div>
+    `;
+  } else {
+    mainHtml = `
+      <div class="ss-main-num" style="font-size:28px;color:var(--text-tertiary);">未记录</div>
+      <div class="ss-main-sub">内嵌字段与文件名中无可用规模记录</div>
+    `;
   }
 
-  // ---- 顶部体检与参考区间 ----
-  const ck = data.checkup || { metrics: [], reference: null };
-  const toneBadge = { green: 'badge-green', blue: 'badge-blue', orange: 'badge-apricot', gray: 'badge-gray' };
-  const checkupHtml = `
-    <div class="card" id="tr-checkup-card" style="margin-bottom:12px;">
-      <div class="card-header" style="padding-bottom:8px;">
-        <h3 class="card-title"><span class="card-title-icon">${icon('sparkles', 15)}</span>训练参数体检与参考区间</h3>
-        <span class="card-subtitle">社区常见经验参考 · 非硬性标准</span>
-      </div>
-      <div class="tr-check-grid">
-        ${(ck.metrics || []).map(m => `
-          <div class="tr-check-item tone-${m.tone}" title="${escapeAttr(m.note || '')}">
-            <div class="tr-check-head"><span class="tr-check-label">${escapeHtml(m.label)}</span><span class="badge ${toneBadge[m.tone] || 'badge-gray'}" style="font-size:10px;padding:1px 6px;">${escapeHtml(m.badge_text)}</span></div>
-            <div class="tr-check-val">${escapeHtml(m.value_text)}</div>
-            <div class="tr-check-note">${escapeHtml(m.note || '')}</div>
-          </div>
-        `).join('')}
-      </div>
-      ${ck.reference ? `
-        <div class="tiny tertiary mt-8" style="border-top:1px dashed var(--border-hairline);padding-top:8px;">
-          <b>${escapeHtml(ck.reference.label)}</b>常见参考区间：学习率 <span class="mono">${escapeHtml(ck.reference.lr_text)}</span> · Rank <span class="mono">${escapeHtml(ck.reference.dim_text)}</span> · 步数 <span class="mono">${escapeHtml(ck.reference.steps_text)}</span>
-          ${ck.reference.note ? `<div class="mt-4" style="margin-top:3px;">${escapeHtml(ck.reference.note)}${ck.reference.source_note ? ' ' + escapeHtml(ck.reference.source_note) : ''}</div>` : ''}
-        </div>
-      ` : `
-        <div class="tiny tertiary mt-8">当前底模家族暂未配置专属参考区间，以上数值均来自文件内嵌或配置文件如实记录。</div>
-      `}
-      <details class="fold-card" style="margin:8px 0 0;box-shadow:none;">
-        <summary><span class="tiny">展开查看结构推断与底模家族判定依据</span><span class="tiny tertiary">${icon('chevron-down', 13)}</span></summary>
-        <div class="fold-content">
-          ${(a.base_evidence || []).length ? `<ul class="evidence-list mb-12">${a.base_evidence.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul>` : ''}
-          ${(a.network_evidence || []).length ? `<ul class="evidence-list">${a.network_evidence.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul>` : ''}
-        </div>
-      </details>
-    </div>
-  `;
-
-  const nonInferCount = (data.groups || []).reduce((acc, g) => acc + g.rows.filter(r => r.source !== 'infer').length, 0);
-  const noParamsHint = nonInferCount === 0 ? `
-    <div class="tr-inline-hint">
-      ${icon('info', 14)}<span>未检测到内嵌训练参数，也未找到旁车训练配置（下方仅有结构推断参数）。可点击「关联配置文件…」手动选择 config.yaml / train.toml / adapter_config.json。</span>
-    </div>
-  ` : '';
-
-  const extraTips = Array.isArray(data.extra_tips) ? data.extra_tips.filter(Boolean) : [];
-  const extraTipsHtml = extraTips.map(t => `
-    <div class="tr-inline-hint" style="margin-bottom:8px;">${icon('info', 14)}<span>${escapeHtml(t)}</span></div>
-  `).join('');
-
-  container.innerHTML = `
-    ${headerHtml}
-    ${checkupHtml}
-    ${extraTipsHtml}
-    ${noParamsHint}
-    <div class="flex wrap gap-8 mb-12" style="align-items:center;justify-content:space-between;padding:0 2px;">
-      <div class="flex wrap gap-8" style="align-items:center;">
-        <div class="segmented seg-sm" id="tr-source-seg">
-          ${[['all', '全部'], ['meta', '内嵌'], ['config', '配置'], ['infer', '推断']].map(([k, t]) => `
-            <button type="button" class="seg-btn ${filter.source === k ? 'active' : ''}" data-tr-src="${k}">${t}</button>
-          `).join('')}
-        </div>
-        <div class="flex gap-4">
-          <button class="btn btn-ghost btn-sm" type="button" id="tr-expand-all" style="padding:3px 7px;font-size:11.5px;">全部展开</button>
-          <button class="btn btn-ghost btn-sm" type="button" id="tr-collapse-all" style="padding:3px 7px;font-size:11.5px;">全部收起</button>
-        </div>
-      </div>
-      <div class="search-box" style="max-width:280px;min-width:180px;">
-        <span class="search-icon">${icon('search', 13)}</span>
-        <input type="text" id="tr-filter-input" class="input input-sm" placeholder="筛选参数名称或数值…" value="${escapeAttr(filter.query || '')}" autocomplete="off">
-      </div>
-    </div>
-    <div id="tr-groups-host">${renderGroupsInnerHtml(item, data, filter)}</div>
-    <div id="tr-insight-host">${renderInsightPanelsHtml(data, filter, item)}</div>
-  `;
-
-  bindHeaderEvents(container, item, ctx, data);
-  bindGroupEvents(container, item, ctx, data, filter);
-
-  container.querySelectorAll('[data-tr-src]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      filter.source = btn.getAttribute('data-tr-src');
-      renderTrainingView(container, item, ctx);
-    });
-  });
-
-  container.querySelector('#tr-expand-all')?.addEventListener('click', () => {
-    if (!item._trOpenGroups) item._trOpenGroups = {};
-    for (const gid of GROUP_IDS) item._trOpenGroups[gid] = true;
-    refreshGroupsHost(container, item, ctx, data, filter);
-  });
-  container.querySelector('#tr-collapse-all')?.addEventListener('click', () => {
-    if (!item._trOpenGroups) item._trOpenGroups = {};
-    for (const gid of GROUP_IDS) item._trOpenGroups[gid] = false;
-    refreshGroupsHost(container, item, ctx, data, filter);
-  });
-
-  const finput = container.querySelector('#tr-filter-input');
-  finput?.addEventListener('input', () => {
-    filter.query = finput.value;
-    refreshGroupsHost(container, item, ctx, data, filter);
-  });
-
-  bindInsightEvents(container, item, ctx, data, filter);
-}
-
-function rerenderIfActive(item, ctx) {
-  const liveContent = document.getElementById('content');
-  if (liveContent && state.activePath === item.path && state.activeTab === 'training') {
-    renderTrainingView(liveContent, item, ctx);
+  const miniStats = [];
+  if (ss.epoch_samples !== null && ss.epoch_samples !== undefined) {
+    miniStats.push({ label: '每轮样本数', val: numText(ss.epoch_samples) });
   }
-}
+  if (ss.batch_size !== null && ss.batch_size !== undefined) {
+    miniStats.push({ label: ss.batch_assumed ? '批次（未记录按 1）' : '批次大小', val: numText(ss.batch_size) });
+  }
+  if (ss.grad_accum !== null && ss.grad_accum !== undefined) {
+    miniStats.push({ label: ss.grad_accum_assumed ? '梯度累积（默认 1）' : '梯度累积', val: numText(ss.grad_accum) });
+  }
+  if (ss.repeat !== null && ss.repeat !== undefined) {
+    miniStats.push({ label: '子集重复次数 repeat', val: numText(ss.repeat) });
+  }
+  if (ss.saved_steps !== null && ss.saved_steps !== undefined) {
+    miniStats.push({ label: '内嵌保存步数', val: numText(ss.saved_steps) });
+  }
 
-function refreshGroupsHost(container, item, ctx, data, filter) {
-  const host = container.querySelector('#tr-groups-host');
-  if (!host) return;
-  host.innerHTML = renderGroupsInnerHtml(item, data, filter);
-  bindGroupEvents(host, item, ctx, data, filter);
-}
-
-function bindGroupEvents(scope, item, ctx, data, filter) {
-  scope.querySelectorAll('details.tr-group-details').forEach(det => {
-    det.addEventListener('toggle', () => {
-      if (!det.isConnected) return;
-      if (!item._trOpenGroups) item._trOpenGroups = {};
-      item._trOpenGroups[det.getAttribute('data-tr-group')] = det.open;
-    });
-  });
-  scope.querySelector('#btn-tr-edit-base')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    openTrainBaseModal(item, ctx);
-  });
-  scope.querySelector('#btn-tr-quick-base-lookup')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    runBaseHashQuickLookup(item, ctx);
-  });
-  bindBaseHashInlineActions(scope, item, ctx);
-}
-
-function renderGroupsInnerHtml(item, data, filter) {
-  const q = (filter.query || '').trim().toLowerCase();
-  const sourceMatch = (r) => {
-    if (filter.source === 'meta') return r.source === 'meta' || r.source === 'both';
-    if (filter.source === 'config') return r.source === 'config' || r.source === 'both';
-    if (filter.source === 'infer') return r.source === 'infer';
-    return true;
-  };
-  const queryMatch = (r) => {
-    if (!q) return true;
-    const hay = `${r.label} ${r.key} ${r.canonical} ${r.source_field_key || ''} ${r.value_text} ${r.full_value_text || ''}`.toLowerCase();
-    return hay.includes(q);
-  };
-
-  const groupHtmls = (data.groups || []).map((g, idx) => {
-    const rows = g.rows.filter(r => sourceMatch(r) && queryMatch(r));
-    // 第 1 组底部嵌入训练基底（特调）信息条 + Rank 分布与模块覆盖条形图（筛选「全部」或无过滤词时）
-    const networkExtra = (g.id === 'network' && filter.source === 'all' && !q) ? renderNetworkExtraHtml(data) : '';
-    let trainBaseExtra = '';
-    if (g.id === 'network' && filter.source === 'all' && !q) {
-      const a = item.info.analysis || {};
-      const tbi = a.train_base_info || {};
-      const tbText = a.train_base || '';
-      const rawBasePath = tbi.config_base_model || tbi.raw_sd_model_name || '';
-      trainBaseExtra = `
-        <div class="tb-train-info-bar" style="margin-top:12px;padding:10px 12px;border-radius:10px;background:var(--bg-fill);border:0.5px solid var(--border-hairline);">
-          <div class="flex wrap" style="justify-content:space-between;align-items:center;gap:8px;">
-            <div class="flex wrap gap-6" style="align-items:center;min-width:0;">
-              <span class="small bold" style="font-weight:500;">训练基底（特调来源）</span>
-              <span class="train-base-chip ${trainBaseChipClass(tbi, tbText)}" style="cursor:default;" title="${escapeAttr(tbi.source_label || '')}"><span class="tb-dot"></span><span>${tbText ? escapeHtml(tbText) : '未识别'}</span></span>
-              ${tbi.source_label ? `<span class="tiny tertiary">来源：${escapeHtml(tbi.source_label)}${tbi.based_on ? ` · 底层：${escapeHtml(tbi.based_on)}` : ''}</span>` : ''}
-            </div>
-            <div class="flex gap-4">
-              ${baseHashQuickBtnHtml(item, 'btn-tr-quick-base-lookup')}
-              <button type="button" class="btn btn-ghost btn-sm" id="btn-tr-edit-base" style="font-size:11px;padding:2px 8px;">${icon('edit', 11)}编辑基底</button>
-            </div>
+  const subs = Array.isArray(ss.subsets) ? ss.subsets : [];
+  return `
+    <div class="card" id="sample-scale-card">
+      <div class="card-header" style="margin-bottom:12px;">
+        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 16)}</span>样本规模</h3>
+        <span class="card-subtitle">仅依据内嵌字段与文件名记录推算</span>
+      </div>
+      <div class="ss-hero-row">
+        <div class="ss-hero-left">${mainHtml}</div>
+        ${miniStats.length ? `
+          <div class="ss-mini-grid">
+            ${miniStats.map(m => `<div class="ss-mini-item"><div class="tiny tertiary">${escapeHtml(m.label)}</div><div class="ss-mini-val mono">${escapeHtml(m.val)}</div></div>`).join('')}
           </div>
-          ${rawBasePath ? `<div class="tiny tertiary mono mt-4" style="margin-top:4px;word-break:break-all;" title="配置/内嵌记录的原始底模路径">底模路径/名称：${escapeHtml(rawBasePath)}</div>` : ''}
-          ${baseHashInlineResultHtml(item)}
-        </div>
-      `;
+        ` : ''}
+      </div>
+      ${ss.calc ? `<div class="ss-calc">${escapeHtml(ss.calc)}</div>` : ''}
+      ${subs.length ? `
+        <details class="ss-sub-details">
+          <summary>内嵌数据集子集记录（${subs.length} 组）</summary>
+          <div class="table-wrap mt-8" style="max-height:240px;overflow:auto;">
+            <table class="tr-mini-table">
+              <thead><tr><th>子集名称</th><th>repeat</th><th>原图张数</th><th>每轮样本</th></tr></thead>
+              <tbody>
+                ${subs.map(s => `<tr>
+                  <td class="mono small">${escapeHtml(String(s.name || '—'))}</td>
+                  <td class="mono">${s.repeat !== null && s.repeat !== undefined ? numText(s.repeat) : '—'}</td>
+                  <td class="mono">${s.img_count !== null && s.img_count !== undefined ? numText(s.img_count) : '—'}</td>
+                  <td class="mono">${s.epoch_samples !== null && s.epoch_samples !== undefined ? numText(s.epoch_samples) : '—'}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ` : ''}
+    </div>
+  `;
+}
+
+function renderBucketsHtml(bk) {
+  if (!bk || !bk.available || !Array.isArray(bk.items) || !bk.items.length) return '';
+  const items = bk.items.map(it => ({ label: it.label || `${it.width} × ${it.height}`, count: Number(it.count ?? it.img_count) || 0 }));
+  const maxCount = Math.max(1, ...items.map(it => it.count));
+  const total = Number(bk.total) || items.reduce((s, x) => s + x.count, 0);
+  return `
+    <div class="card" id="tr-buckets-card">
+      <div class="card-header" style="margin-bottom:10px;">
+        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 16)}</span>训练分桶分布</h3>
+        <span class="card-subtitle">内嵌 ss_bucket_info · 共 ${numText(total)} 张记录</span>
+      </div>
+      <div class="bucket-grid">
+        ${items.map(it => {
+          const pct = maxCount ? Math.max(3, Math.round(it.count / maxCount * 100)) : 0;
+          return `
+            <div class="bucket-row">
+              <span class="mono small bucket-label">${escapeHtml(it.label || `${it.width} × ${it.height}`)}</span>
+              <div class="bucket-track"><div class="bucket-fill" style="width:${pct}%;"></div></div>
+              <span class="mono small bucket-count">${numText(it.count)}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderParamsSection(data, item, ctx, root) {
+  const ss = data.sample_scale;
+  const srcFilter = item._trSourceFilter || 'all';
+  const filterText = item._trFilterText || '';
+
+  const filterRow = (r) => {
+    if (srcFilter === 'meta' && r.source !== 'meta') return false;
+    if (srcFilter === 'infer' && r.source !== 'infer') return false;
+    if (filterText) {
+      const q = filterText.toLowerCase();
+      const hay = `${r.label} ${r.canonical} ${r.key} ${r.source_field_key || ''} ${r.value_text || ''} ${r.hint || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
     }
-    const isFiltering = filter.source !== 'all' || !!q;
-    if (!rows.length && !networkExtra && isFiltering) return '';
-    const conflictCount = rows.filter(r => r.has_conflict).length;
-    const isOpen = isGroupOpen(item, g.id, idx);
+    // 无值空行不展示（只呈现内嵌或实测存在的参数值）
+    const hasVal = (r.value_text !== null && r.value_text !== undefined && String(r.value_text) !== '') || (Array.isArray(r.kv) && r.kv.length > 0);
+    return hasVal;
+  };
+
+  const groupsHtml = (data.groups || []).map((g, gi) => {
+    const rows = (g.rows || []).filter(filterRow);
+    if (!rows.length) return '';
+    const gid = g.id || g.key;
+    const gtitle = g.title || g.label || gid;
+    const open = item._trGroupOpen && item._trGroupOpen[gid] !== undefined ? item._trGroupOpen[gid] : (gi < 4 || !!filterText);
     return `
-      <details class="card tr-group-details" data-tr-group="${escapeAttr(g.id)}" ${isOpen ? 'open' : ''}>
+      <details class="card tr-group-details" data-group-key="${escapeAttr(gid)}" ${open ? 'open' : ''}>
         <summary class="tr-group-summary">
-          <span class="tr-group-title">${icon('chevron-right', 14)}${escapeHtml(g.title)} <span class="tiny tertiary" style="font-weight:400;">（${rows.length} 项）</span></span>
-          <span class="flex gap-6" style="align-items:center;">
-            ${conflictCount ? `<span class="badge badge-apricot" style="font-size:10.5px;">${conflictCount} 处配置不同</span>` : ''}
-          </span>
+          <div class="tr-group-title-wrap">
+            <span class="tr-group-title">${escapeHtml(gtitle)}</span>
+            <span class="tr-group-count mono">${rows.length}</span>
+          </div>
+          <span class="tr-group-chevron">›</span>
         </summary>
         <div class="tr-group-body">
-          ${rows.length ? `<div class="kv-grid tr-kv-grid">${rows.map(r => renderRowHtml(r)).join('')}</div>` : (networkExtra ? '' : '<div class="tiny tertiary" style="padding:10px 0;">内嵌元数据与旁车配置暂未记录该组参数（可关联训练配置文件补全）。</div>')}
-          ${trainBaseExtra}
-          ${networkExtra}
+          ${rows.map(renderRowHtml).join('')}
         </div>
       </details>
     `;
   }).join('');
 
-  return groupHtmls || `<div class="card empty-state" style="padding:26px;"><div class="small muted">没有符合当前来源与关键词筛选条件的参数。</div></div>`;
-}
-
-function renderNetworkExtraHtml(data) {
-  const rankDist = data.rank_distribution || [];
-  const mg = data.module_groups || {};
-  const mgItems = [
-    ['UNet', mg.unet], ['DiT / Transformer', mg.dit], ['文本编码器 1', mg.te1],
-    ['文本编码器 2', mg.te2], ['LLM 条件器', mg.llm_adapter], ['VAE', mg.vae], ['其他', mg.other],
-  ].filter(([, v]) => v > 0);
-  if (!rankDist.length && !mgItems.length) return '';
-  return `
-    <div class="tr-sub-panel" style="margin-top:12px;border-top:1px dashed var(--border-hairline);padding-top:12px;">
-      <div class="grid-2" style="gap:16px;">
-        <div>
-          <div class="tiny bold muted mb-8">张量实测 Rank 分布</div>
-          ${rankDist.length ? rankDist.slice(0, 8).map(r => `
-            <div class="bar-row">
-              <span class="bar-label">Rank ${r.rank}</span>
-              <div class="bar-track"><div class="bar-fill" style="width:${Math.max(2, r.ratio)}%"></div></div>
-              <span class="bar-value">${r.modules} 层 (${r.ratio}%)</span>
-            </div>
-          `).join('') : '<div class="tiny tertiary">未读取到标准低秩矩阵</div>'}
-        </div>
-        <div>
-          <div class="tiny bold muted mb-8">模块覆盖分布（实测模块对数）</div>
-          <div class="flex wrap gap-6">${mgItems.map(([k, v]) => `<span class="badge badge-blue">${escapeHtml(k)}：${v}</span>`).join('')}</div>
-        </div>
+  root.innerHTML = `
+    ${renderSampleScaleCard(ss)}
+    <div class="tr-params-toolbar">
+      <div class="segmented seg-sm" id="tr-source-seg">
+        <button type="button" class="seg-btn ${srcFilter === 'all' ? 'active' : ''}" data-tr-src="all">全部</button>
+        <button type="button" class="seg-btn ${srcFilter === 'meta' ? 'active' : ''}" data-tr-src="meta">内嵌</button>
+        <button type="button" class="seg-btn ${srcFilter === 'infer' ? 'active' : ''}" data-tr-src="infer">张量实测</button>
+      </div>
+      <div class="search-box tr-search-box">
+        <span class="search-icon">${icon('search', 13)}</span>
+        <input type="text" id="tr-filter-input" class="input input-sm" placeholder="按参数名称或数值查找…" value="${escapeAttr(filterText)}" autocomplete="off">
+      </div>
+      <div class="flex gap-6" style="margin-left:auto;">
+        <button class="btn btn-ghost btn-sm" type="button" id="tr-expand-all">展开全部</button>
+        <button class="btn btn-ghost btn-sm" type="button" id="tr-collapse-all">收起全部</button>
       </div>
     </div>
+    <div id="tr-groups-wrap">
+      ${groupsHtml || `<div class="card tr-empty-card"><div class="muted small">当前筛选条件下没有匹配参数。</div></div>`}
+    </div>
+    ${renderBucketsHtml(data.buckets)}
+  `;
+
+  root.querySelectorAll('[data-tr-src]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      item._trSourceFilter = btn.getAttribute('data-tr-src') || 'all';
+      renderParamsSection(data, item, ctx, root);
+    });
+  });
+
+  let searchTimer = null;
+  const searchInput = root.querySelector('#tr-filter-input');
+  if (searchInput) {
+    const pos = searchInput.selectionStart;
+    searchInput.addEventListener('input', () => {
+      item._trFilterText = searchInput.value;
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        renderParamsSection(data, item, ctx, root);
+        const ni = root.querySelector('#tr-filter-input');
+        if (ni) {
+          ni.focus();
+          try { ni.setSelectionRange(ni.value.length, ni.value.length); } catch (e) { /* ignore */ }
+        }
+      }, 160);
+    });
+  }
+
+  root.querySelectorAll('.tr-group-details').forEach(det => {
+    det.addEventListener('toggle', () => {
+      if (!item._trGroupOpen) item._trGroupOpen = {};
+      item._trGroupOpen[det.getAttribute('data-group-key')] = det.open;
+    });
+  });
+
+  root.querySelector('#tr-expand-all')?.addEventListener('click', () => {
+    if (!item._trGroupOpen) item._trGroupOpen = {};
+    root.querySelectorAll('.tr-group-details').forEach(d => {
+      d.open = true;
+      item._trGroupOpen[d.getAttribute('data-group-key')] = true;
+    });
+  });
+  root.querySelector('#tr-collapse-all')?.addEventListener('click', () => {
+    if (!item._trGroupOpen) item._trGroupOpen = {};
+    root.querySelectorAll('.tr-group-details').forEach(d => {
+      d.open = false;
+      item._trGroupOpen[d.getAttribute('data-group-key')] = false;
+    });
+  });
+
+  bindRowExpansion(root);
+}
+
+// ---------------- 能量与精度 ----------------
+async function ensureEnergyData(item, ctx, root, kind, sectionKey, renderFn) {
+  const cacheKey = kind === 'energy' ? '_wEnState' : '_wOvState';
+  const st = item[cacheKey];
+  if (st && st.status === 'done' && st.ref === item.info) {
+    renderFn(st.data, item, ctx, root);
+    return;
+  }
+  if (st && st.status === 'loading') return;
+  item[cacheKey] = { status: 'loading', ref: item.info };
+  root.innerHTML = `
+    <div class="card tr-loading-card">
+      <div class="spinner"></div>
+      <div class="muted small">${kind === 'energy' ? '正在读取权重矩阵并计算主成分能量（仅本地文件）…' : '正在读取张量精度与形状结构…'}</div>
+    </div>
+  `;
+  try {
+    const route = kind === 'energy' ? 'weights/energy' : 'weights/overview';
+    const data = await api(route, { path: item.path });
+    item[cacheKey] = { status: 'done', ref: item.info, data };
+    if (item._trSection === sectionKey && isViewAlive(item, root)) {
+      renderFn(data, item, ctx, root);
+    }
+  } catch (e) {
+    item[cacheKey] = { status: 'done', ref: item.info, data: { ok: false, available: false, error: e.message || String(e) } };
+    if (item._trSection === sectionKey && isViewAlive(item, root)) {
+      renderFn(item[cacheKey].data, item, ctx, root);
+    }
+  }
+}
+
+function renderEnergyCurveSvg(curve) {
+  if (!curve || curve.length < 2) return '';
+  const W = 640, H = 200;
+  const padL = 38, padR = 16, padT = 16, padB = 28;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const maxK = Math.max(1, curve[curve.length - 1].k || 32);
+  const pts = curve.map((pt, i) => {
+    const x = padL + (iw * ((pt.k || (i + 1)) - 1)) / Math.max(1, maxK - 1);
+    const y = padT + ih * (1 - Math.min(100, Math.max(0, pt.pct || 0)) / 100);
+    return [x, y];
+  });
+  const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+  const areaPath = `${linePath} L${pts[pts.length - 1][0].toFixed(1)},${(padT + ih).toFixed(1)} L${pts[0][0].toFixed(1)},${(padT + ih).toFixed(1)} Z`;
+  const yTicks = [0, 25, 50, 75, 100];
+  const xTicks = [1, 8, 16, 24, 32];
+  return `
+    <svg viewBox="0 0 ${W} ${H}" class="weight-svg-chart" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block;" aria-label="主成分累积能量占比">
+      <defs>
+        <linearGradient id="wEnergyFill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#0071E3" stop-opacity="0.22"/>
+          <stop offset="100%" stop-color="#0071E3" stop-opacity="0.01"/>
+        </linearGradient>
+      </defs>
+      ${yTicks.map(t => {
+        const y = padT + ih * (1 - t / 100);
+        return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" class="chart-grid-line"/>
+          <text x="${padL - 7}" y="${y + 3.5}" text-anchor="end" class="chart-axis-text">${t}%</text>`;
+      }).join('')}
+      ${xTicks.map(k => {
+        const x = padL + (iw * (k - 1)) / Math.max(1, maxK - 1);
+        return `<text x="${x}" y="${H - 8}" text-anchor="middle" class="chart-axis-text">${k}</text>`;
+      }).join('')}
+      <path d="${areaPath}" fill="url(#wEnergyFill)"/>
+      <path d="${linePath}" fill="none" stroke="#0071E3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      ${[0, Math.floor(pts.length / 2), pts.length - 1].filter((v, i, a) => v >= 0 && a.indexOf(v) === i).map(i => `<circle cx="${pts[i][0].toFixed(1)}" cy="${pts[i][1].toFixed(1)}" r="3.2" fill="#0071E3"/>`).join('')}
+    </svg>
+    <div class="tiny tertiary" style="text-align:center;margin-top:4px;">横轴：前 k 个主成分序号（1–32） · 纵轴：平均累积能量占比</div>
   `;
 }
 
-// ---------------- 下半部分：分桶、数据集子集与标签训练量透视 ----------------
+function renderHistogramSvg(bins) {
+  if (!bins || !bins.length) return '';
+  const W = 640, H = 180;
+  const padL = 36, padR = 12, padT = 14, padB = 32;
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const maxC = Math.max(1, ...bins.map(b => b.count || 0));
+  const bw = iw / bins.length;
+  return `
+    <svg viewBox="0 0 ${W} ${H}" class="weight-svg-chart" preserveAspectRatio="none" aria-label="DoRA 缩放分布">
+      <line x1="${padL}" y1="${padT + ih}" x2="${W - padR}" y2="${padT + ih}" class="chart-grid-line"/>
+      ${bins.map((b, i) => {
+        const bh = (b.count || 0) / maxC * ih;
+        const x = padL + i * bw + 1.2;
+        const y = padT + ih - bh;
+        const tip = `${Number(b.lo).toPrecision(4)} ~ ${Number(b.hi).toPrecision(4)}：${b.count}`;
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2.4).toFixed(1)}" height="${Math.max(1, bh).toFixed(1)}" rx="2" fill="#0071E3" fill-opacity="0.78"><title>${escapeHtml(tip)}</title></rect>`;
+      }).join('')}
+      <text x="${padL}" y="${H - 10}" text-anchor="start" class="chart-axis-text">${Number(bins[0].lo).toPrecision(3)}</text>
+      <text x="${(W - padR)}" y="${H - 10}" text-anchor="end" class="chart-axis-text">${Number(bins[bins.length - 1].hi).toPrecision(3)}</text>
+      <text x="${padL - 6}" y="${padT + 8}" text-anchor="end" class="chart-axis-text">${numText(maxC)}</text>
+    </svg>
+  `;
+}
 
-function renderInsightPanelsHtml(data, filter, item) {
-  const bk = data.buckets || { items: [] };
-  const dss = data.datasets || [];
-  const ti = data.tag_insight || {};
-  const threshold = Number(state.config.coverageThreshold || ti.threshold || 80);
+function renderEnergySection(item, ctx, root) {
+  ensureEnergyData(item, ctx, root, 'energy', 'energy', (energy, it, c, r) => renderEnergyContent(energy, it, c, r));
+  ensureEnergyData(item, ctx, root, 'overview', 'energy', (ov, it, c, r) => renderEnergyContent(item._wEnState?.status === 'done' ? item._wEnState.data : null, it, c, r, true));
+}
 
-  // 左卡：分桶与数据集
-  const leftCard = (bk.available || dss.length) ? `
-    <div class="card" style="margin-bottom:0;">
-      <div class="card-header" style="padding-bottom:8px;">
-        <h3 class="card-title">数据集分桶与样本透视</h3>
-        ${bk.total ? `<span class="card-subtitle">共 ${bk.total} 张</span>` : ''}
+function renderEnergyContent(energy, item, ctx, root, forceKeepLoading = false) {
+  const ov = item._wOvState?.status === 'done' ? item._wOvState.data : null;
+  const enDone = energy && (energy.available !== undefined || energy.error);
+  if (!ov && !enDone) return;
+
+  const dtypeHtml = ov && ov.available && Array.isArray(ov.dtype_breakdown) && ov.dtype_breakdown.length ? `
+    <div class="card">
+      <div class="card-header" style="margin-bottom:12px;">
+        <h3 class="card-title"><span class="card-title-icon">${icon('cpu', 16)}</span>数值精度与参数量</h3>
+        <span class="card-subtitle">LoRA 矩阵参数 ${escapeHtml(ov.adapter_param_text || '—')} · 全文件张量参数 ${escapeHtml(ov.total_param_text || '—')}</span>
       </div>
-      <div class="tiny bold muted mb-8">分辨率分桶分布</div>
-      ${bk.available ? bk.items.map(b => `
-        <div class="bar-row">
-          <span class="bar-label mono" style="width:94px;font-size:11.5px;">${escapeHtml(b.label)}</span>
-          <div class="bar-track"><div class="bar-fill" style="width:${Math.max(1.5, b.ratio)}%"></div></div>
-          <span class="bar-value">${b.ratio}% · ${b.count}</span>
+      <div class="dtype-stack-bar">
+        ${ov.dtype_breakdown.map((d, i) => `<div class="dtype-seg dtype-c-${i % 5}" style="width:${Math.max(0, d.params_ratio)}%;" title="${escapeAttr(`${d.dtype}：${d.params_ratio}%`)}"></div>`).join('')}
+      </div>
+      <div class="table-wrap mt-12">
+        <table class="tr-mini-table">
+          <thead><tr><th>精度类型</th><th>张量数</th><th>参数量</th><th>参数占比</th><th>字节占比</th></tr></thead>
+          <tbody>
+            ${ov.dtype_breakdown.map(d => `<tr>
+              <td><span class="dtype-dot mono">${escapeHtml(d.dtype)}</span></td>
+              <td class="mono">${numText(d.tensors)}</td>
+              <td class="mono">${numText(d.params)}</td>
+              <td class="mono">${numText(d.params_ratio, 2)}%</td>
+              <td class="mono">${numText(d.bytes_ratio, 2)}%</td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  ` : '';
+
+  let energyHtml = '';
+  if (energy && energy.error) {
+    energyHtml = `<div class="card"><div class="muted small">${escapeHtml(energy.error)}</div></div>`;
+  } else if (energy && energy.available) {
+    const s = energy.summary || {};
+    const hasCurve = Array.isArray(energy.energy_curve) && energy.energy_curve.length >= 2;
+    energyHtml = `
+      <div class="card">
+        <div class="card-header" style="margin-bottom:12px;">
+          <h3 class="card-title"><span class="card-title-icon">${icon('sparkles', 16)}</span>低秩矩阵能量分布</h3>
+          <span class="card-subtitle">共统计 ${numText(energy.analyzed_modules)} 个 down 矩阵${energy.down_modules_total ? `（文件共 ${numText(energy.down_modules_total)} 个模块）` : ''}</span>
         </div>
-      `).join('') : `<div class="tiny tertiary mb-12">未内嵌 ss_bucket_info 分桶明细，基准分辨率见上方「分辨率、分桶与数据集」组。</div>`}
-      ${dss.length ? `
-        <div class="tiny bold muted mb-8 mt-12" style="margin-top:12px;">数据集子集与 repeat 权重</div>
-        <div class="tr-dataset-table-wrap">
+        <div class="w-stat-grid">
+          <div class="w-stat-box"><div class="tiny tertiary">第 1 主成分能量占比（均值）</div><div class="w-stat-val mono">${s.top1_pct !== null && s.top1_pct !== undefined ? s.top1_pct + '%' : '—'}</div></div>
+          <div class="w-stat-box"><div class="tiny tertiary">前 8 主成分累积占比</div><div class="w-stat-val mono">${s.top8_pct !== null && s.top8_pct !== undefined ? s.top8_pct + '%' : '—'}</div></div>
+          <div class="w-stat-box"><div class="tiny tertiary">前 32 主成分累积占比</div><div class="w-stat-val mono">${s.top32_pct !== null && s.top32_pct !== undefined ? s.top32_pct + '%' : '—'}</div></div>
+          <div class="w-stat-box"><div class="tiny tertiary">模块 RMS 均值</div><div class="w-stat-val mono">${numText(s.module_rms_mean, 6)}</div></div>
+        </div>
+        ${hasCurve ? `<div class="mt-12">${renderEnergyCurveSvg(energy.energy_curve)}</div>` : '<div class="tiny tertiary mt-8">down 矩阵数量不足或范数为 0，未生成主成分曲线。</div>'}
+        ${energy.truncated ? `<div class="tiny tertiary mt-8">本次统计了前 ${numText(energy.analyzed_modules)} / ${numText(energy.down_modules_total)} 个 down 模块${energy.timed_out ? '（达到单次处理时限）' : ''}。</div>` : ''}
+      </div>
+
+      ${Array.isArray(energy.top_rms) && energy.top_rms.length ? `
+        <div class="card">
+          <div class="card-header" style="margin-bottom:10px;">
+            <h3 class="card-title"><span class="card-title-icon">${icon('layers', 16)}</span>模块幅度 Top 20（按 RMS 排序）</h3>
+          </div>
+          <div class="tr-dataset-table-wrap" style="max-height:460px;overflow:auto;">
+            <table class="tr-mini-table">
+              <thead><tr><th>模块张量</th><th style="width:11%;">分组</th><th style="width:8%;text-align:right;">Rank</th><th style="width:12%;text-align:right;">RMS</th><th style="width:14%;text-align:right;">Frobenius 范数</th></tr></thead>
+              <tbody>
+                ${energy.top_rms.map(r => `<tr>
+                  <td class="mono small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px;" title="${escapeAttr(r.module)}">${escapeHtml(shortText(r.module, 90))}</td>
+                  <td class="small muted" style="white-space:nowrap;">${escapeHtml(r.group_label || r.group)}</td>
+                  <td class="mono" style="text-align:right;white-space:nowrap;">${numText(r.rank)}</td>
+                  <td class="mono" style="text-align:right;white-space:nowrap;">${numText(r.rms, 6)}</td>
+                  <td class="mono" style="text-align:right;white-space:nowrap;">${numText(r.frobenius, 4)}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ` : ''}
+
+      ${energy.dora_scale && energy.dora_scale.available ? `
+        <div class="card" id="dora-scale-card">
+          <div class="card-header" style="margin-bottom:12px;">
+            <h3 class="card-title"><span class="card-title-icon">${icon('filter', 16)}</span>DoRA Scale 分布</h3>
+            <span class="card-subtitle">DoRA 缩放张量 ${numText(energy.dora_scale.tensor_count)} 个</span>
+          </div>
+          <div class="w-stat-grid" style="grid-template-columns:repeat(6,minmax(0,1fr));">
+            ${[['均值', 'mean'], ['中位数', 'median'], ['标准差', 'std'], ['最小值', 'min'], ['最大值', 'max'], ['样本数', 'count']].map(([lb, k]) => `
+              <div class="w-stat-box" style="padding:10px;"><div class="tiny tertiary">${lb}</div><div class="mono" style="font-size:15px;font-weight:600;margin-top:4px;">${numText(energy.dora_scale.stats[k], 6)}</div></div>
+            `).join('')}
+          </div>
+          <div class="mt-12">${renderHistogramSvg(energy.dora_scale.bins)}</div>
+        </div>
+      ` : ''}
+    `;
+  } else if (!energy) {
+    energyHtml = `<div class="card tr-loading-card"><div class="spinner"></div><div class="muted small">正在读取权重矩阵并计算主成分能量…</div></div>`;
+  }
+
+  root.innerHTML = `${energyHtml}${dtypeHtml}`;
+}
+
+// ---------------- 结构解剖 ----------------
+function renderStructureSection(data, item, ctx, root) {
+  ensureEnergyData(item, ctx, root, 'overview', 'structure', (ov, it, c, r) => renderStructureContent(ov, data, it, c, r));
+}
+
+function renderStructureContent(ov, data, item, ctx, root) {
+  if (!ov || ov.available === false) {
+    root.innerHTML = `<div class="card"><div class="muted small">${escapeHtml((ov && ov.error) || '当前文件不支持权重张量结构解剖（支持 safetensors）。')}</div></div>`;
+    return;
+  }
+  const rs = ov.rs_lora || {};
+  const pr = ov.pairing || {};
+  const fl = ov.floating || { count: 0, items: [] };
+  const st = ov.structures || {};
+  const rankDist = Array.isArray(ov.rank_distribution) ? ov.rank_distribution : [];
+
+  const kvRows = [
+    ['内嵌 rsLoRA 开关', rs.embedded_enabled === null || rs.embedded_enabled === undefined ? '内嵌未记录' : (rs.embedded_enabled ? 'true（开启）' : 'false（关闭）')],
+    ['Alpha', rs.alpha !== null && rs.alpha !== undefined ? `${numText(rs.alpha)}（${rs.alpha_source || ''}）` : '未记录'],
+    ['Dim / Rank', rs.dim !== null && rs.dim !== undefined ? numText(rs.dim) : '—'],
+    ['标准缩放倍率 Alpha ÷ Dim', rs.standard_scale !== null && rs.standard_scale !== undefined ? numText(rs.standard_scale, 6) : '—'],
+    ['rsLoRA 缩放倍率 Alpha ÷ √Dim', rs.rslora_scale !== null && rs.rslora_scale !== undefined ? numText(rs.rslora_scale, 6) : '—'],
+    ['当前等效缩放', rs.effective_scale !== null && rs.effective_scale !== undefined ? `${numText(rs.effective_scale, 6)} · ${rs.effective_kind || ''}` : '—'],
+  ];
+
+  root.innerHTML = `
+    <div class="card">
+      <div class="card-header" style="margin-bottom:12px;">
+        <h3 class="card-title"><span class="card-title-icon">${icon('box', 16)}</span>权重结构概览</h3>
+        <span class="card-subtitle">${numText(ov.tensor_count)} 个张量 · Header ${numText(ov.header_bytes)} B</span>
+      </div>
+      <div class="struct-flag-list">
+        ${(st.flags || []).map(f => `<span class="struct-flag">${escapeHtml(f)}</span>`).join('')}
+      </div>
+      <div class="w-stat-grid mt-12">
+        <div class="w-stat-box"><div class="tiny tertiary">LoRA 参数量（down + up）</div><div class="w-stat-val mono">${escapeHtml(ov.adapter_param_text || '—')}</div><div class="tiny tertiary mt-4">占总参数 ${numText((ov.down_ratio || 0) + (ov.up_ratio || 0), 2)}%</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">down 参数量</div><div class="w-stat-val mono">${escapeHtml(ov.down_param_text || '—')}</div><div class="tiny tertiary mt-4">占比 ${numText(ov.down_ratio, 2)}%</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">up 参数量</div><div class="w-stat-val mono">${escapeHtml(ov.up_param_text || '—')}</div><div class="tiny tertiary mt-4">占比 ${numText(ov.up_ratio, 2)}%</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">主 Rank / 非主秩模块数</div><div class="w-stat-val mono">${ov.rank ?? '—'} / ${numText(ov.non_main_rank_count || 0)}</div><div class="tiny tertiary mt-4">${rankDist.length} 种不同 Rank</div></div>
+      </div>
+      <div class="mt-12 kv-mini-table">
+        ${kvRows.map(([k, v]) => `<div class="kv-row" style="padding:7px 2px;"><span class="kv-key">${escapeHtml(k)}</span><span class="kv-val mono">${escapeHtml(String(v))}</span></div>`).join('')}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="margin-bottom:12px;">
+        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 16)}</span>down / up 矩阵配对核对</h3>
+        <span class="card-subtitle">按同名模块一一对应核对形状</span>
+      </div>
+      <div class="w-stat-grid">
+        <div class="w-stat-box"><div class="tiny tertiary">down 矩阵</div><div class="w-stat-val mono">${numText(pr.down_count)}</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">up 矩阵</div><div class="w-stat-val mono">${numText(pr.up_count)}</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">已配对模块</div><div class="w-stat-val mono">${numText(pr.paired_count)}</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">未配对 down / up</div><div class="w-stat-val mono">${numText(pr.unpaired_down_count)} / ${numText(pr.unpaired_up_count)}</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">维度不一致</div><div class="w-stat-val mono">${numText(pr.mismatch_count)}</div></div>
+        <div class="w-stat-box"><div class="tiny tertiary">线性 / 4D 卷积模块</div><div class="w-stat-val mono">${numText(st.lora_linear_modules)} / ${numText(st.conv_4d_modules)}</div></div>
+      </div>
+      ${pr.mismatches && pr.mismatches.length ? `
+        <div class="mt-12 table-wrap" style="max-height:240px;overflow:auto;">
           <table class="tr-mini-table">
-            <thead><tr><th>子集文件夹</th><th>图片数</th><th>Repeat</th><th>每轮样本曝光</th></tr></thead>
-            <tbody>
-              ${dss.slice(0, 12).map(d => `
-                <tr>
-                  <td class="ellipsis" style="max-width:160px;" title="${escapeAttr(d.name)}">${escapeHtml(d.name)}</td>
-                  <td>${d.img_count !== null && d.img_count !== undefined ? d.img_count : '—'}</td>
-                  <td>${d.repeat || 1}</td>
-                  <td>${d.epoch_samples !== null && d.epoch_samples !== undefined ? d.epoch_samples : '—'}</td>
-                </tr>
-              `).join('')}
-            </tbody>
+            <thead><tr><th>模块</th><th>down 形状</th><th>up 形状</th><th>说明</th></tr></thead>
+            <tbody>${pr.mismatches.map(m => `<tr><td class="mono small">${escapeHtml(m.module)}</td><td class="mono small">[${m.down_shape.join(', ')}]</td><td class="mono small">[${m.up_shape.join(', ')}]</td><td class="small muted">${escapeHtml(m.reason)}</td></tr>`).join('')}</tbody>
           </table>
         </div>
       ` : ''}
-    </div>
-  ` : '';
-
-  // 右卡：标签训练量透视
-  const rightCard = ti.available ? `
-    <div class="card" style="margin-bottom:0;${!leftCard ? 'grid-column:1 / -1;' : ''}" id="tr-tag-insight-card">
-      <div class="card-header" style="padding-bottom:8px;">
-        <h3 class="card-title">标签训练量透视</h3>
-        <div class="flex wrap gap-6">
-          <span class="badge badge-gray">共 ${ti.total_unique_tags} 个标签</span>
-          <span class="badge badge-green">常驻词（≥${threshold}%）${countResidentTags(ti, threshold)} 个</span>
-        </div>
-      </div>
-      <div class="flex wrap gap-8 mb-8" style="align-items:center;justify-content:space-between;">
-        <div class="segmented seg-sm">
-          ${[['count', '出现次数'], ['coverage', '覆盖率'], ['exposure', '每 Epoch 训练次数']].map(([k, t]) => `<button type="button" class="seg-btn ${filter.tagSort === k ? 'active' : ''}" data-tr-tagsort="${k}">${t}</button>`).join('')}
-        </div>
-        <input type="text" id="tr-tag-insight-q" class="input input-sm" style="max-width:170px;width:170px;font-size:11.5px;" placeholder="过滤标签…" value="${escapeAttr(filter.tagQuery || '')}" autocomplete="off">
-      </div>
-      <div id="tr-tag-insight-body">${renderTagInsightRowsHtml(ti, filter, threshold)}</div>
-    </div>
-  ` : '';
-
-  if (!leftCard && !rightCard) return '';
-  return `<div class="mt-16"><div class="grid-2" style="gap:12px;align-items:start;">${leftCard}${rightCard}</div></div>`;
-}
-
-function countResidentTags(ti, threshold) {
-  return (ti.items || []).filter(x => !x.blacklisted && x.coverage !== null && x.coverage !== undefined && x.coverage >= threshold).length;
-}
-
-function renderTagInsightRowsHtml(ti, filter, threshold) {
-  const tq = (filter.tagQuery || '').trim().toLowerCase();
-  let list = (ti.items || []).filter(x => !x.blacklisted);
-  if (tq) list = list.filter(x => x.tag.toLowerCase().includes(tq));
-
-  if (filter.tagSort === 'coverage') list.sort((a, b) => (b.coverage || 0) - (a.coverage || 0) || b.count - a.count);
-  else if (filter.tagSort === 'exposure') list.sort((a, b) => b.epoch_exposures - a.epoch_exposures || b.count - a.count);
-  else list.sort((a, b) => b.count - a.count || (b.coverage || 0) - (a.coverage || 0));
-
-  const top = list.slice(0, 40);
-  if (!top.length) return `<div class="tiny tertiary" style="padding:16px 0;">没有匹配的标签。</div>`;
-  const maxVal = Math.max(...top.map(x => filter.tagSort === 'exposure' ? x.epoch_exposures : (filter.tagSort === 'coverage' ? (x.coverage || 0) : x.count)), 1);
-
-  return `
-    <div class="tr-tag-perspective-table">
-      <div class="tr-tp-head">
-        <span>标签名（点击加入拼装栏）</span><span>次数</span><span>覆盖率</span><span>每轮估算</span><span>子集</span>
-      </div>
-      ${top.map(x => {
-        const v = filter.tagSort === 'exposure' ? x.epoch_exposures : (filter.tagSort === 'coverage' ? (x.coverage || 0) : x.count);
-        const pct = Math.max(3, Math.round(v * 100 / maxVal));
-        const isResident = x.coverage !== null && x.coverage !== undefined && x.coverage >= threshold;
-        return `
-          <div class="tr-tp-row" title="${escapeAttr(x.tag)} · 分布 ${x.folders || 1} 个子集${ti.has_repeats ? ` · repeat 加权每轮约 ${x.epoch_exposures}` : ''}">
-            <div class="tr-tp-name">
-              <span class="tr-tp-bar" style="width:${pct}%;${isResident ? '' : 'opacity:0.32;'}"></span>
-              <button type="button" class="tr-tag-link ellipsis" data-tr-add-tag="${escapeAttr(x.tag)}" title="点击加入提示词拼装栏：${escapeAttr(x.tag)}">${escapeHtml(x.tag)}</button>
-            </div>
-            <span class="mono">${x.count}</span>
-            <span class="mono">${x.coverage !== null && x.coverage !== undefined ? x.coverage + '%' : '—'}</span>
-            <span class="mono bold" style="${ti.has_repeats ? 'color:var(--accent-bright);' : ''}">${x.epoch_exposures}</span>
-            <span class="mono tertiary">${x.folders || 1}</span>
+      ${(pr.unpaired_down && pr.unpaired_down.length) || (pr.unpaired_up && pr.unpaired_up.length) ? `
+        <details class="ss-sub-details mt-8">
+          <summary>查看未配对模块名称</summary>
+          <div class="tiny mono mt-8" style="line-height:1.7;word-break:break-all;">
+            ${(pr.unpaired_down || []).length ? `<div>仅 down：${pr.unpaired_down.map(escapeHtml).join('、')}</div>` : ''}
+            ${(pr.unpaired_up || []).length ? `<div class="mt-4">仅 up：${pr.unpaired_up.map(escapeHtml).join('、')}</div>` : ''}
           </div>
-        `;
-      }).join('')}
+        </details>
+      ` : ''}
+      ${rankDist.length > 1 ? `
+        <div class="mt-12">
+          <div class="small muted mb-8">Rank 分布</div>
+          ${rankDist.slice(0, 16).map(rd => `
+            <div class="bucket-row" style="margin-bottom:6px;">
+              <span class="mono small bucket-label" style="width:92px;">Rank ${numText(rd.rank)}</span>
+              <div class="bucket-track"><div class="bucket-fill" style="width:${Math.max(2, rd.ratio || 0)}%;"></div></div>
+              <span class="mono small bucket-count" style="width:110px;">${numText(rd.modules)} 个（${numText(rd.ratio, 1)}%）</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : ''}
+    </div>
+
+    <div class="card">
+      <div class="card-header" style="margin-bottom:12px;">
+        <h3 class="card-title"><span class="card-title-icon">${icon('file-text', 16)}</span>游离张量与附加权重</h3>
+        <span class="card-subtitle">${numText(fl.count)} 个 · 合计参数 ${numText(fl.total_params)}</span>
+      </div>
+      ${fl.items && fl.items.length ? `
+        <div class="tr-dataset-table-wrap" style="max-height:320px;overflow:auto;">
+          <table class="tr-mini-table">
+            <thead><tr><th>张量名称</th><th>类型</th><th>形状</th><th>精度</th><th>参数量</th></tr></thead>
+            <tbody>
+              ${fl.items.map(x => `<tr>
+                <td class="mono small" title="${escapeAttr(x.name)}">${escapeHtml(shortText(x.name, 56))}</td>
+                <td class="small muted">${escapeHtml(x.kind)}</td>
+                <td class="mono small">[${(x.shape || []).join(', ')}]</td>
+                <td class="mono small">${escapeHtml(x.dtype || '')}</td>
+                <td class="mono small">${numText(x.params)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : '<div class="tiny tertiary">文件内全部为成对 LoRA 矩阵与已识别的结构张量。</div>'}
+    </div>
+  `;
+}
+
+// ---------------- 版本对比 ----------------
+function renderCompareSection(item, ctx, root) {
+  const candidates = (state.order || [])
+    .filter(p => p && p.toLowerCase().endsWith('.safetensors'))
+    .map(p => state.items.get(p))
+    .filter(it => it && it.info)
+    .map(it => ({
+      path: it.path,
+      name: it.info.name || baseName(it.path),
+      fam: (it.info.analysis && it.info.analysis.base_family) || '',
+      arch: (it.info.analysis && (it.info.analysis.arch_key || it.info.analysis.arch_family)) || '',
+    }));
+
+  const pickSmartB = (aPath) => {
+    const cur = candidates.find(c => c.path === aPath);
+    const pool = candidates.filter(c => c.path !== aPath);
+    return (
+      (cur && cur.arch && pool.find(c => c.arch === cur.arch)) ||
+      (cur && cur.fam && pool.find(c => c.fam === cur.fam)) ||
+      pool[0] ||
+      null
+    );
+  };
+
+  if (item._wcA && !candidates.some(c => c.path === item._wcA)) item._wcA = '';
+  if (item._wcB && !candidates.some(c => c.path === item._wcB)) item._wcB = '';
+  const pathA = item._wcA || item.path;
+  if (!item._wcB) {
+    const best = pickSmartB(pathA);
+    item._wcB = best ? best.path : '';
+  }
+  const pathB = item._wcB;
+
+  const optHtml = (sel) => candidates.map(c => `<option value="${escapeAttr(c.path)}" ${c.path === sel ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+
+  root.innerHTML = `
+    <div class="card">
+      <div class="card-header" style="margin-bottom:12px;">
+        <h3 class="card-title"><span class="card-title-icon">${icon('git-compare', 16)}</span>两版权重差异对比</h3>
+        <span class="card-subtitle">从当前已导入队列选择对比对象（不扫描本地目录）</span>
+      </div>
+      ${candidates.length < 2 ? `
+        <div class="tiny muted" style="line-height:1.7;">当前队列中少于 2 个 safetensors 模型。可先通过左侧「导入模型」或拖入另一版本的权重文件后再进行对比。</div>
+      ` : `
+        <div class="wc-pick-bar">
+          <div class="wc-pick-item">
+            <div class="tiny tertiary mb-4">A（基准）</div>
+            <select class="input input-sm mono" id="wc-select-a">${optHtml(pathA)}</select>
+          </div>
+          <div class="wc-pick-item">
+            <div class="tiny tertiary mb-4">B（对照）</div>
+            <select class="input input-sm mono" id="wc-select-b">${candidates.map(c => `<option value="${escapeAttr(c.path)}" ${c.path === pathB ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>
+          </div>
+        </div>
+        <div id="wc-result-area" class="mt-12"></div>
+      `}
+    </div>
+  `;
+
+  if (candidates.length < 2) return;
+
+  const area = root.querySelector('#wc-result-area');
+  const run = async () => {
+    const a = root.querySelector('#wc-select-a')?.value || pathA;
+    const b = root.querySelector('#wc-select-b')?.value || pathB;
+    item._wcA = a;
+    item._wcB = b;
+    if (!a || !b || a === b) {
+      if (area) area.innerHTML = '<div class="tiny muted">A 与 B 需选择两个不同的模型文件。</div>';
+      return;
+    }
+    const key = `${a}::${b}`;
+    const cached = item._wcResultCache && item._wcResultCache.key === key ? item._wcResultCache.data : null;
+    if (cached) {
+      renderCompareResult(cached, area);
+      return;
+    }
+    area.innerHTML = `<div class="tr-loading-card"><div class="spinner"></div><div class="muted small">正在读取两版权重张量并计算余弦相似度与相对 L2…</div></div>`;
+    try {
+      const res = await api('weights/compare', { path_a: a, path_b: b });
+      if (!item._wcResultCache || item._wcResultCache.key !== key) {
+        item._wcResultCache = { key, data: res };
+      }
+      if (item._trSection === 'compare' && isViewAlive(item, root)) {
+        renderCompareResult(res, root.querySelector('#wc-result-area') || area);
+      }
+    } catch (e) {
+      const ta = root.querySelector('#wc-result-area') || area;
+      if (ta) ta.innerHTML = `<div class="tiny muted">对比失败：${escapeHtml(e.message || String(e))}</div>`;
+    }
+  };
+
+  root.querySelector('#wc-select-a')?.addEventListener('change', (e) => {
+    const aVal = e.target.value;
+    const bSel = root.querySelector('#wc-select-b');
+    if (bSel && bSel.value === aVal) {
+      const best = pickSmartB(aVal);
+      if (best) bSel.value = best.path;
+    }
+    run();
+  });
+  root.querySelector('#wc-select-b')?.addEventListener('change', run);
+  run();
+}
+
+function renderCompareResult(res, area) {
+  if (!area) return;
+  if (!res || res.available === false || res.ok === false) {
+    area.innerHTML = `<div class="tiny muted">${escapeHtml((res && res.error) || '无法对比这两个文件。')}</div>`;
+    return;
+  }
+  const ov = res.overall || {};
+  area.innerHTML = `
+    <div class="w-stat-grid">
+      <div class="w-stat-box"><div class="tiny tertiary">参与对比张量</div><div class="w-stat-val mono">${numText(res.compared_count)}</div></div>
+      <div class="w-stat-box"><div class="tiny tertiary">完全相同 / 有变化</div><div class="w-stat-val mono">${numText(res.identical_count)} / ${numText(res.changed_count)}</div></div>
+      <div class="w-stat-box"><div class="tiny tertiary">平均余弦相似度</div><div class="w-stat-val mono">${numText(ov.mean_cosine, 6)}</div></div>
+      <div class="w-stat-box"><div class="tiny tertiary">平均相对 L2 变化</div><div class="w-stat-val mono">${numText(ov.mean_rel_l2, 6)}</div></div>
     </div>
     <div class="tiny tertiary mt-8">
-      显示前 ${top.length} / ${list.length} 个匹配标签 · 常驻词底色较深（覆盖率 ≥ ${threshold}%）。
-      每轮估算口径：${ti.has_repeats ? 'Σ(各子集出现次数 × 子集 repeat)，已按子集重复次数加权' : '当前未设置非 1 的 repeat 倍数，退化为按总出现次数计算'}。
+      A：${escapeHtml(res.a?.name || '')} · B：${escapeHtml(res.b?.name || '')}
+      ${res.truncated ? ' · 统计前 400 个主要张量' : ''}
     </div>
+    ${!res.compared_count ? `<div class="tiny muted mt-8" style="line-height:1.6;">两个文件之间没有同名且形状一致的矩阵张量，通常说明二者属于不同底模或网络结构；下方列出各自独有张量与形状不一致项。</div>` : ''}
+
+    ${res.group_stats && res.group_stats.length ? `
+      <div class="mt-12">
+        <div class="small" style="font-weight:600;margin-bottom:8px;">按模块组汇总</div>
+        <div class="tr-dataset-table-wrap">
+          <table class="tr-mini-table">
+            <thead><tr><th>模块分组</th><th>张量数</th><th>平均余弦相似度</th><th>平均相对 L2</th></tr></thead>
+            <tbody>
+              ${res.group_stats.map(g => `<tr><td>${escapeHtml(g.label || g.group)}</td><td class="mono">${numText(g.count)}</td><td class="mono">${numText(g.mean_cosine, 6)}</td><td class="mono">${numText(g.mean_rel_l2, 6)}</td></tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ` : ''}
+
+    ${res.top_changes && res.top_changes.length ? `
+      <div class="mt-16">
+        <div class="small" style="font-weight:600;margin-bottom:8px;">变化最大的 20 个张量（按相对 L2 排序）</div>
+        <div class="tr-dataset-table-wrap" style="max-height:360px;overflow:auto;">
+          <table class="tr-mini-table">
+            <thead><tr><th>张量名称</th><th style="width:9%;">分组</th><th style="width:11%;text-align:right;">余弦相似度</th><th style="width:10%;text-align:right;">相对 L2</th><th style="width:10%;text-align:right;">A 幅度</th><th style="width:10%;text-align:right;">B 幅度</th></tr></thead>
+            <tbody>
+              ${res.top_changes.map(t => `<tr>
+                <td class="mono small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px;" title="${escapeAttr(t.name)}">${escapeHtml(shortText(t.name, 90))}${t.sampled ? ' <span class="tiny tertiary">(抽样)</span>' : ''}</td>
+                <td class="small muted" style="white-space:nowrap;">${escapeHtml(t.group_label || t.group)}</td>
+                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.cosine, 6)}</td>
+                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.rel_l2, 6)}</td>
+                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.rms_a, 5)}</td>
+                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.rms_b, 5)}</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    ` : ''}
+
+    ${(res.shape_mismatch_count > 0 || res.only_in_a_count > 0 || res.only_in_b_count > 0) ? `
+      <div class="mt-12 kv-mini-table">
+        ${res.shape_mismatch_count > 0 ? `<div class="kv-row"><span class="kv-key">形状不同的同名张量</span><span class="kv-val mono">${numText(res.shape_mismatch_count)} 个</span></div>` : ''}
+        ${res.only_in_a_count > 0 ? `<div class="kv-row"><span class="kv-key">仅 A 含有的张量</span><span class="kv-val mono">${numText(res.only_in_a_count)} 个</span></div>` : ''}
+        ${res.only_in_b_count > 0 ? `<div class="kv-row"><span class="kv-key">仅 B 含有的张量</span><span class="kv-val mono">${numText(res.only_in_b_count)} 个</span></div>` : ''}
+      </div>
+    ` : ''}
   `;
 }
 
-function bindInsightEvents(container, item, ctx, data, filter) {
-  const scope = container.querySelector('#tr-insight-host') || container;
+// ---------------- 主入口 ----------------
+export function renderTrainingView(container, item, ctx) {
+  const info = item.info;
+  const a = info.analysis || {};
+  const prof = info.profile || {};
+  const tbi = a.train_base_info || {};
+  const cat = a.category || info.category || '未分类';
+  const trainBaseText = a.train_base || '';
+  const isLLLite = a.patch_kind === 'Anima-LLLite' || (prof.cat || prof.category_key) === 'lllite' || prof.cat_label === 'LLLite 控制补丁';
 
-  const rebindTagBody = () => {
-    const body = scope.querySelector('#tr-tag-insight-body');
-    const ti = (data && data.tag_insight) || {};
-    const threshold = Number(state.config.coverageThreshold || ti.threshold || 80);
-    if (!body) return;
-    body.innerHTML = renderTagInsightRowsHtml(ti, filter, threshold);
-    bindTagLinks(body);
-  };
+  if (!item._trSection) item._trSection = 'params';
+  const sec = item._trSection;
 
-  const bindTagLinks = (rootEl) => {
-    rootEl.querySelectorAll('[data-tr-add-tag]').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const tag = btn.getAttribute('data-tr-add-tag');
-        const added = ctx.mergeTagsIntoPrompt(item, [tag]);
-        toast(added ? `已加入提示词拼装栏：${tag}` : `该标签已在拼装栏中：${tag}`, added ? 'success' : 'info', 1800);
-        if (typeof ctx.updatePromptCountHint === 'function') ctx.updatePromptCountHint(item.selectedTags.length);
-      });
-    });
-  };
-
-  scope.querySelectorAll('[data-tr-tagsort]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      filter.tagSort = btn.getAttribute('data-tr-tagsort');
-      scope.querySelectorAll('[data-tr-tagsort]').forEach(b => b.classList.toggle('active', b.getAttribute('data-tr-tagsort') === filter.tagSort));
-      rebindTagBody();
-    });
-  });
-
-  const tqInp = scope.querySelector('#tr-tag-insight-q');
-  tqInp?.addEventListener('input', () => {
-    filter.tagQuery = tqInp.value;
-    rebindTagBody();
-  });
-
-  bindTagLinks(scope);
-}
-
-// ---------------- 配置文件栏与顶栏按钮 ----------------
-
-function renderConfigBarHtml(data, item) {
-  const kindText = {
-    manual: '手动关联', same_stem: '同名配置自动关联', auto_common: '目录配置自动关联', disabled: '已关闭配置关联', none: '未关联配置',
-  }[data.config_source_kind] || '';
-
-  const cands = data.config_candidates || [];
-  const annCfg = item.info.annotation && item.info.annotation.config_file;
-  const opts = [`<option value="__auto__" ${!annCfg && data.config_source_kind !== 'disabled' ? 'selected' : ''}>自动探测（${data.config_file_name ? escapeHtml(data.config_file_name) : '未匹配'}）</option>`];
-  opts.push(`<option value="none" ${annCfg === 'none' ? 'selected' : ''}>不关联旁车配置</option>`);
-  for (const c of cands) {
-    const sel = data.config_file && c.path.toLowerCase() === data.config_file.toLowerCase() ? 'selected' : '';
-    opts.push(`<option value="${escapeAttr(c.path)}" ${sel}>${escapeHtml(c.name)}（${escapeHtml(c.kind_label)}）</option>`);
-  }
-  if (annCfg && annCfg !== 'none' && data.config_file) {
-    if (!cands.some(c => c.path.toLowerCase() === data.config_file.toLowerCase())) {
-      opts.push(`<option value="${escapeAttr(data.config_file)}" selected>${escapeHtml(data.config_file_name)}（手动关联）</option>`);
-    }
-  }
-
-  return `
-    <div class="tr-config-strip ${data.config_error ? 'has-err' : ''}">
-      <div class="flex wrap gap-8" style="align-items:center;min-width:0;flex:1;">
-        ${icon(data.config_file && !data.config_error ? 'check-circle' : (data.config_error ? 'alert-triangle' : 'info'), 13)}
-        ${data.config_file && !data.config_error ? `
-          <span>配置文件 <b>${escapeHtml(data.config_file_name)}</b> <span class="tiny tertiary">（${kindText} · ${data.config_key_count} 个字段）</span></span>
-          <span class="tiny tertiary mono" title="${escapeAttr(data.config_file)}">${escapeHtml(shortPathMid(data.config_file, 42))}</span>
-        ` : (data.config_error ? `<span style="color:var(--orange-text);">配置读取失败：${escapeHtml(data.config_error)}</span>` : `<span class="muted">未使用旁车配置${cands.length ? `（同目录有 ${cands.length} 个候选，未自动套用以防误配）` : ''}</span>`)}
+  container.innerHTML = `
+    <div class="tr-page-wrap">
+      <div class="tr-top-bar card" style="margin-bottom:12px;">
+        <div class="tr-badges-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+          <button type="button" class="badge ${familyBadgeClass(a.base_family)} tr-click-badge tr-top-badge" id="tr-badge-fam" style="cursor:pointer;border:none;" title="点击修改底模家族（官方标签）或查看推断依据">
+            ${escapeHtml(a.base_family || '未知架构')}${a.display_subnote ? `<span class="fam-sub">${escapeHtml(a.display_subnote)}</span>` : ''}${icon('edit', 11)}
+          </button>
+          <button type="button" class="badge ${categoryBadgeClass(cat)} tr-click-badge tr-top-badge" id="tr-badge-cat" style="cursor:pointer;border:none;" title="点击修改用途分类（本地记忆）">
+            ${escapeHtml(cat)}${icon('edit', 11)}
+          </button>
+          <button type="button" class="train-base-chip ${trainBaseChipClass(tbi, trainBaseText)}" id="tr-badge-train-base" style="display:inline-flex;align-items:center;gap:4px;max-width:min(100%, 420px);cursor:pointer;white-space:nowrap;" title="查看训练基底识别依据，或手动指定 / 按底模哈希反查">
+            <span class="tb-dot" style="flex:none;"></span>
+            <span style="overflow:hidden;text-overflow:ellipsis;">${trainBaseText ? `训练基底：${escapeHtml(trainBaseText)}` : (isLLLite ? '模型补丁（model_patches）' : '设置训练基底')}</span>
+            ${icon('edit', 11)}
+          </button>
+          <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex:none;">
+            <button class="btn btn-secondary btn-sm" type="button" id="tr-add-compare" title="将当前模型加入多模型对比表">${icon('columns', 13)}加入对比</button>
+          </div>
+        </div>
+        ${isLLLite ? `<div class="tiny tertiary" style="margin-top:8px;">加载位置：ComfyUI/models/model_patches/ · Load Model Patch 节点</div>` : ''}
+        <div class="tr-seg-bar">
+          <div class="segmented tr-section-seg" id="tr-section-seg">
+            <button type="button" class="seg-btn ${sec === 'params' ? 'active' : ''}" data-tr-sec="params">参数</button>
+            <button type="button" class="seg-btn ${sec === 'energy' ? 'active' : ''}" data-tr-sec="energy">能量与精度</button>
+            <button type="button" class="seg-btn ${sec === 'structure' ? 'active' : ''}" data-tr-sec="structure">结构解剖</button>
+            <button type="button" class="seg-btn ${sec === 'compare' ? 'active' : ''}" data-tr-sec="compare">版本对比</button>
+          </div>
+        </div>
       </div>
-      <div class="flex gap-6" style="align-items:center;flex-shrink:0;">
-        <select class="input input-sm" id="tr-config-select" style="max-width:245px;font-size:11.5px;" title="选择关联的训练配置文件">${opts.join('')}</select>
-        <button class="btn btn-ghost btn-sm" type="button" id="tr-pick-config-inline" style="font-size:11.5px;padding:3px 8px;">浏览…</button>
-      </div>
+      <div id="tr-section-body"></div>
     </div>
-    ${data.config_warning ? `<div class="tiny mt-8" style="color:var(--orange-text);">${escapeHtml(data.config_warning)}</div>` : ''}
   `;
-}
 
-function bindHeaderEvents(container, item, ctx, data) {
   container.querySelector('#tr-badge-fam')?.addEventListener('click', () => openFamilyModal(item, ctx));
   container.querySelector('#tr-badge-cat')?.addEventListener('click', () => openCategoryModal(item, ctx));
   container.querySelector('#tr-badge-train-base')?.addEventListener('click', () => openTrainBaseModal(item, ctx));
   container.querySelector('#tr-add-compare')?.addEventListener('click', () => {
-    if (typeof ctx.addLocalToCompare === 'function') ctx.addLocalToCompare(item.path, { openAfter: true, ctx });
+    if (ctx.addLocalToCompare) ctx.addLocalToCompare(item.path, { openAfter: true, ctx });
   });
 
-  const pickConfig = async () => {
+  const bodyEl = container.querySelector('#tr-section-body');
+
+  const mountSection = async () => {
+    const curSec = item._trSection;
+    bodyEl.innerHTML = `<div class="card tr-loading-card"><div class="spinner"></div><div class="muted small">正在读取本地内嵌参数…</div></div>`;
     try {
-      const r = await api('dialog', { kind: 'pick_config', options: { directory: item.path.replace(/[\\/][^\\/]+$/, '') } });
-      if (r.native_unavailable) {
-        openModal({
-          title: '手动输入训练配置文件路径',
-          bodyHTML: `<input type="text" id="tr-manual-cfg-inp" class="input input-sm mono" placeholder="D:\\训练\\config.yaml（支持 yaml / toml / json）">`,
-          footerHTML: `<button class="btn btn-secondary" type="button" id="mc-c">取消</button><button class="btn btn-primary" type="button" id="mc-ok">关联</button>`,
-          onMount: (rt, close) => {
-            rt.querySelector('#mc-c').addEventListener('click', () => close());
-            rt.querySelector('#mc-ok').addEventListener('click', async () => {
-              const v = rt.querySelector('#tr-manual-cfg-inp').value.trim();
-              if (!v) return;
-              close();
-              await applyConfigChoice(item, ctx, v);
-            });
-          },
-        });
-        return;
+      if (!item._trainPanelPromise || item._trainPanelCacheRef !== item.info) {
+        item._trainPanelCacheRef = item.info;
+        item._trainPanelPromise = api('training/get', { path: item.path })
+          .then(d => { item._trainData = d; return d; })
+          .catch(e => { item._trainPanelPromise = null; throw e; });
       }
-      if (r.ok === false) { toast(r.error || '打开对话框失败', 'error'); return; }
-      if (r.paths && r.paths.length) await applyConfigChoice(item, ctx, r.paths[0]);
+      const data = await item._trainPanelPromise;
+      if (item._trSection !== curSec || !isViewAlive(item, bodyEl)) return;
+      if (curSec === 'params') renderParamsSection(data, item, ctx, bodyEl);
+      else if (curSec === 'energy') renderEnergySection(item, ctx, bodyEl);
+      else if (curSec === 'structure') renderStructureSection(data, item, ctx, bodyEl);
+      else if (curSec === 'compare') renderCompareSection(item, ctx, bodyEl);
     } catch (e) {
-      toast(`选择配置文件失败：${e.message}`, 'error');
+      if (item._trSection !== curSec) return;
+      bodyEl.innerHTML = `
+        <div class="card" style="text-align:center;padding:30px;">
+          <div class="small muted">读取失败：${escapeHtml(e.message || String(e))}</div>
+          <button class="btn btn-secondary btn-sm mt-12" type="button" id="tr-retry-btn">重试</button>
+        </div>
+      `;
+      bodyEl.querySelector('#tr-retry-btn')?.addEventListener('click', mountSection);
     }
   };
 
-  container.querySelector('#tr-pick-config')?.addEventListener('click', pickConfig);
-  container.querySelector('#tr-pick-config-inline')?.addEventListener('click', pickConfig);
-
-  const sel = container.querySelector('#tr-config-select');
-  sel?.addEventListener('change', async () => {
-    const val = sel.value;
-    if (val === '__auto__') await applyConfigChoice(item, ctx, '');
-    else if (val) await applyConfigChoice(item, ctx, val);
+  container.querySelectorAll('[data-tr-sec]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const next = btn.getAttribute('data-tr-sec');
+      if (next === item._trSection) return;
+      item._trSection = next;
+      container.querySelectorAll('[data-tr-sec]').forEach(b => b.classList.toggle('active', b === btn));
+      mountSection();
+    });
   });
-}
 
-async function applyConfigChoice(item, ctx, configPath) {
-  try {
-    const res = await api('annotations/update', { path: item.path, config_file: configPath });
-    if (res.ok === false) throw new Error(res.error || '关联失败');
-    if (res.fresh && typeof ctx.applyAnnotationFresh === 'function') {
-      ctx.applyAnnotationFresh(item, res.fresh);
-    }
-    item._trainingPanelCache = null;
-    toast(configPath ? '已关联训练配置文件（本地记忆，不改模型文件）' : '已恢复自动探测配置文件', 'success', 2200);
-    rerenderIfActive(item, ctx);
-  } catch (e) {
-    toast(`保存配置关联失败：${e.message}`, 'error');
-  }
-}
-
-function renderRowHtml(r) {
-  const valHtml = r.kv && r.kv.length ? `
-    <details class="tr-kv-details">
-      <summary>${escapeHtml(r.value_text)} <span class="tiny tertiary">（展开键值表）</span></summary>
-      <div class="tr-mini-kv">${r.kv.map(kv => `<div class="tr-mini-kv-row"><span class="mono">${escapeHtml(kv.k)}</span><span>${escapeHtml(kv.v)}</span></div>`).join('')}</div>
-    </details>
-  ` : `<span class="tr-val-text" title="${escapeAttr(r.full_value_text && r.full_value_text !== r.value_text ? r.full_value_text : '')}">${escapeHtml(r.value_text)}</span>`;
-
-  return `
-    <div class="kv-row tr-kv-row" data-canon="${escapeAttr(r.canonical)}">
-      <div class="tr-key-col">
-        <span class="kv-key" title="${escapeAttr(r.hint || r.label)}">${escapeHtml(r.label)}</span>
-        ${r.source_field_key ? `<span class="tr-sub-key mono">${escapeHtml(r.source_field_key)}</span>` : ''}
-      </div>
-      <div class="tr-val-col">
-        <div class="tr-val-main">
-          <div class="tr-val-wrap">${valHtml}</div>
-          ${SOURCE_BADGE[r.source] || ''}
-        </div>
-        ${r.has_conflict ? `<div class="tr-conflict-note">${icon('alert-triangle', 11)}<span>${escapeHtml(r.conflict_text)}</span></div>` : ''}
-        ${r.extra_note ? `<div class="tiny tertiary mt-4">${escapeHtml(r.extra_note)}</div>` : ''}
-      </div>
-    </div>
-  `;
-}
-
-function shortPathMid(p, maxLen = 52) {
-  const s = String(p || '');
-  if (s.length <= maxLen) return s;
-  const parts = s.split(/[\\/]/);
-  if (parts.length <= 2) return s.slice(0, Math.floor(maxLen * 0.4)) + '…' + s.slice(-Math.ceil(maxLen * 0.5));
-  const last = parts[parts.length - 1];
-  const parent = parts[parts.length - 2] || '';
-  const cand = `${parts[0]}\\…\\${parent}\\${last}`;
-  return cand.length > maxLen + 8
-    ? `${parts[0]}\\…\\${last.slice(-Math.max(10, maxLen - parts[0].length - 5))}`
-    : cand;
+  mountSection();
 }

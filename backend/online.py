@@ -517,7 +517,7 @@ def _fetch_civitai_by_hash(
                 ct = (resp.headers.get("content-type") or "").lower()
                 body_head = resp.text[:2000].lower() if ct else ""
                 if resp.status_code == 403 and ("cloudflare" in body_head or "html" in ct and "just a moment" in body_head):
-                    last_err = f"{source_label} 被 Cloudflare 防护拦截 (HTTP 403)，建议切换代理节点或使用镜像回退"
+                    last_err = f"{source_label} 被 Cloudflare 防护拦截 (HTTP 403)，可切换代理节点或使用镜像回退"
                     continue
                 return None, f"{source_label} 访问被拒绝 (HTTP {resp.status_code})：可能需要登录权限，可在设置中填写 API Key 或更换代理节点", hit_404
             if resp.status_code == 429:
@@ -1168,7 +1168,7 @@ def test_connection(cfg_override: dict[str, Any] | None = None) -> dict[str, Any
         msg = "官方 API 与镜像回退源均未能连通，请检查代理端口或网络连接。"
 
     if sys_proxy["has_pac_only"] and cfg.get("proxyMode") == "system":
-        msg += " （提示：系统仅配置了 PAC 自动脚本，建议改用「自定义代理」直接填写本地代理端口）"
+        msg += " （提示：系统仅配置了 PAC 自动脚本，可改用「自定义代理」直接填写本地代理端口）"
 
     return {
         "ok": overall_ok,

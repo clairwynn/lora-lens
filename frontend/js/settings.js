@@ -62,8 +62,12 @@ export function openSettingsModal(initialTab = 'general', ctx) {
       body.innerHTML = `
         <h4 class="settings-page-title">通用</h4>
         ${toggleRow('autoComputeHash', '导入后自动计算哈希', '在后台空闲时流式计算 SHA-256 与 AutoV3。哈希结果带缓存，文件未变动不会重复计算。关闭则完全不读权重区。')}
-        ${toggleRow('autoOnlineLookup', '计算哈希后自动查询在线资料', '开启后仅把哈希字符串发给 CivitAI / Arc En Ciel 匹配卡片；模型文件本身与元数据永不上传。离线使用时建议关闭。')}
+        ${toggleRow('autoOnlineLookup', '计算哈希后自动查询在线资料', '开启后仅把哈希字符串发给 CivitAI / Arc En Ciel 匹配卡片；模型文件本身与元数据永不上传。离线时可关闭。')}
         ${toggleRow('autoBackup', '默认开启 .bak 备份', '原位写回元数据时，默认在模型旁生成「.bak」备份文件，可随时还原。')}
+        <h4 class="settings-page-title" style="margin-top:20px;">启动与界面状态</h4>
+        ${toggleRow('restoreQueueOnStartup', '启动时恢复上次队列', '重新打开软件时自动恢复上次的模型列表、来源文件夹与选中项；只读本地摘要缓存与文件头，不批量联网。')}
+        ${toggleRow('autoSyncSourceFolders', '启动时检查来源文件夹新增模型', '启动时扫描已导入过的文件夹顶层，把后来新增的 .safetensors / .gguf 一并加入队列（不递归子目录）。')}
+        ${toggleRow('showStatusBar', '显示底部状态栏', '在窗口最底部显示队列规模、当前选中状态与本地缓存信息。')}
         <div class="pref-group" style="margin-top:12px;">
           <div class="pref-row">
             <div><div class="pref-label">窗口标题栏模式</div><div class="pref-desc">默认「无边框（右上角窗控）」：界面顶到窗口最上沿，右上角提供 Windows 11 风格最小化 / 最大化 / 关闭按钮，顶栏空白处可拖动与双击最大化。切换后重启应用完全生效；浏览器模式始终隐藏自定义窗控。</div></div>
@@ -100,7 +104,41 @@ export function openSettingsModal(initialTab = 'general', ctx) {
           </div>
         </div>
         ${toggleRow('nsfwBlur', '模糊 NSFW 预览图', '来自 CivitAI 标记为成人向（NSFW）的预览图默认模糊并加遮罩，点击后才显示。只影响在线资料页显示。')}
+        <div class="pref-group">
+          <div class="pref-row">
+            <div><div class="pref-label">界面密度</div><div class="pref-desc">「紧凑」缩小行距与卡片内边距，单屏可查看更多模型与参数。</div></div>
+            <div class="pref-control">
+              <div class="segmented seg-sm" id="density-seg">
+                <button type="button" class="seg-btn ${(draft.uiDensity || 'comfortable') === 'comfortable' ? 'active' : ''}" data-den="comfortable">舒适</button>
+                <button type="button" class="seg-btn ${draft.uiDensity === 'compact' ? 'active' : ''}" data-den="compact">紧凑</button>
+              </div>
+            </div>
+          </div>
+          <div class="pref-row">
+            <div><div class="pref-label">侧边栏宽度</div><div class="pref-desc">也可以直接拖动侧边栏右缘调整宽度（220–520 px）。</div></div>
+            <div class="pref-control flex gap-8" style="align-items:center;">
+              <input type="range" id="sidebar-width-range" min="220" max="520" step="2" value="${Number(draft.sidebarWidth || 296)}" style="width:140px;">
+              <span class="mono small" id="sidebar-width-val">${Number(draft.sidebarWidth || 296)} px</span>
+            </div>
+          </div>
+        </div>
       `;
+      body.querySelectorAll('[data-den]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          body.querySelectorAll('[data-den]').forEach(b => b.classList.toggle('active', b === btn));
+          persistPartial({ uiDensity: btn.getAttribute('data-den') });
+        });
+      });
+      const swRange = body.querySelector('#sidebar-width-range');
+      swRange?.addEventListener('input', () => {
+        const w = Number(swRange.value) || 296;
+        const lbl = body.querySelector('#sidebar-width-val');
+        if (lbl) lbl.textContent = `${w} px`;
+        document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
+      });
+      swRange?.addEventListener('change', () => {
+        persistPartial({ sidebarWidth: Number(swRange.value) || 296 });
+      });
       body.querySelectorAll('[data-th]').forEach(btn => {
         btn.addEventListener('click', () => {
           body.querySelectorAll('[data-th]').forEach(b => b.classList.toggle('active', b === btn));
@@ -194,7 +232,7 @@ export function openSettingsModal(initialTab = 'general', ctx) {
               const px = sp.proxies || {};
               if (px.http) parts.push('HTTP: ' + px.http);
               if (px.https) parts.push('HTTPS: ' + px.https);
-              if (sp.has_pac_only) parts.push('检测到 PAC 自动脚本（如代理软件开启规则分流，建议使用「自定义代理」填写本地监听端口）');
+              if (sp.has_pac_only) parts.push('检测到 PAC 自动脚本（如代理软件开启规则分流，可使用「自定义代理」填写本地监听端口）');
               spText = parts.length ? parts.join('；') : '未检测到系统固定 HTTP 代理（直连或系统未设置）';
             }
             detail += `<div class="tiny tertiary mt-8" style="overflow-wrap:anywhere;">系统代理：${escapeHtml(spText)}</div>`;
@@ -291,6 +329,8 @@ export function openSettingsModal(initialTab = 'general', ctx) {
             <li><code>cache/hash_cache.json</code>：已计算过的模型 SHA-256 与 AutoV3 缓存（按文件大小与修改时间自动失效）。</li>
             <li><code>cache/http/</code>：CivitAI / 镜像 / Arc En Ciel 返回的模型卡片 JSON 缓存。</li>
             <li><code>cache/images/</code>：在线封面与作者头像缓存，断网时也可离线浏览已查询过的卡片。</li>
+            <li><code>queue_state.json</code>：队列顺序、来源文件夹与当前选中项（用于下次启动自动恢复）。</li>
+            <li><code>inspect_cache.json</code>：本地解析摘要缓存（按文件大小与修改时间校验，未变动的模型秒开）。</li>
           </ul>
         </div>
 
@@ -316,12 +356,13 @@ export function openSettingsModal(initialTab = 'general', ctx) {
             <div class="kv-row"><span class="kv-key">导入文件夹</span><span class="kv-val mono">Ctrl + Shift + O</span></div>
             <div class="kv-row"><span class="kv-key">保存元数据</span><span class="kv-val mono">Ctrl + S</span></div>
             <div class="kv-row"><span class="kv-key">聚焦搜索框</span><span class="kv-val mono">Ctrl + F</span></div>
+            <div class="kv-row"><span class="kv-key">返回上一个查看的模型</span><span class="kv-val mono">Alt + ←</span></div>
             <div class="kv-row"><span class="kv-key">关闭弹窗</span><span class="kv-val mono">Esc</span></div>
           </div>
         </div>
 
         <div class="tiny tertiary" style="line-height:1.6;">
-          LoRA Lens・透镜 v1.0 · Windows 本地 LoRA / DoRA 元数据透视、训练参数体检与提示词管理工作台。
+          LoRA Lens・透镜 v1.0.1 · Windows 本地 LoRA / DoRA 元数据透视、内嵌训练参数分析与提示词管理工作台。
         </div>
       `;
 

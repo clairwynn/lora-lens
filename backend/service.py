@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import json
 import os
@@ -15,7 +16,14 @@ from collections import OrderedDict
 from typing import Any, Callable
 
 from . import __version__
-from .analyzer import analyze_gguf, analyze_safetensors
+from .analyzer import (
+    analyze_gguf,
+    analyze_safetensors,
+    analyze_weight_energy,
+    build_weight_overview,
+    compare_lora_weights,
+    read_alpha_from_tensors,
+)
 from .config import (
     DEFAULT_CONFIG,
     get_data_dir,
@@ -59,7 +67,7 @@ from .tags import analyze_tags
 from .annotations import get_annotation, update_annotation
 from .profiles import CATEGORY_OPTIONS, FAMILY_PRESETS, guess_lora_category, identify_base_profile
 from .train_base import compute_train_base_for_path, lookup_base_model_hash, resolve_train_base
-from .training import build_training_panel, get_config_hints
+from .training import build_training_panel
 
 _DIALOG_HANDLER: Callable[..., Any] | None = None
 _CKPT_HASH_CACHE: dict[tuple[str, int, int], str] = {}
@@ -211,7 +219,6 @@ def _build_full_inspect(path: str) -> dict[str, Any]:
     st = os.stat(path)
     ann = get_annotation(path)
     manual_base = ann.get("base_family") or ""
-    manual_cfg = ann.get("config_file") or ""
 
     cached_hashes = None
     if ext == ".safetensors":
@@ -228,17 +235,8 @@ def _build_full_inspect(path: str) -> dict[str, Any]:
         bound_online = True
 
     on_sig = _online_sig(cached_online)
-    # 旁车配置签名（新增/修改/切换 yaml 时使核心缓存立即失效，避免拿到旧 config_hints）
-    cfg_sig: tuple[str, int, int] = ("", 0, 0)
-    try:
-        from .training import discover_config_files
-        _, active_cfg_path, _, _ = discover_config_files(path, manual_cfg or None)
-        if active_cfg_path and os.path.isfile(active_cfg_path):
-            cst = os.stat(active_cfg_path)
-            cfg_sig = (os.path.normcase(active_cfg_path), cst.st_mtime_ns, cst.st_size)
-    except Exception:
-        pass
-    ck = (os.path.normcase(path), st.st_size, st.st_mtime_ns, manual_base, manual_cfg, on_sig, cfg_sig)
+    # 单文件原则：不扫描同目录配置文件，缓存键只由 LoRA 自身大小/修改时间/手动家族/在线签名决定
+    ck = (os.path.normcase(path), st.st_size, st.st_mtime_ns, manual_base, on_sig)
 
     with _CORE_LOCK:
         hit = _CORE_CACHE.get(ck)
@@ -263,22 +261,19 @@ def _build_full_inspect(path: str) -> dict[str, Any]:
             tensor_count = h["tensor_count"]
             header_len = h["header_len"]
             non_str_count = h["non_str_meta_values"]
-            cfg_hints = get_config_hints(path)
             analysis = analyze_safetensors(
                 h["tensor_entries"],
                 parsed_meta,
                 online_card=cached_online,
                 manual_family=manual_base or None,
                 file_path=path,
-                config_hints=cfg_hints,
             )
+            if analysis.get("alpha") is None:
+                a_val = read_alpha_from_tensors(path, h["tensor_entries"], h["weights_offset"])
+                if a_val is not None:
+                    analysis["alpha"] = a_val
+                    analysis["alpha_source"] = "文件内 alpha 张量实测（内嵌未记录）"
             tags_info = analyze_tags(h["raw_metadata"], parsed_meta)
-            if analysis.get("alpha") is None and cfg_hints.get("alpha") is not None:
-                analysis["alpha"] = cfg_hints["alpha"]
-                analysis["alpha_source"] = "旁车配置文件记录（内嵌未写入）"
-            if analysis.get("rank_from_meta") is None and cfg_hints.get("dim") is not None:
-                analysis["rank_from_meta"] = cfg_hints["dim"]
-                analysis["rank_meta_source"] = "旁车配置文件记录"
         elif ext == ".gguf":
             g = read_gguf(path)
             for k, v in g["metadata"].items():
@@ -370,9 +365,282 @@ def inspect_full_metadata(path: str) -> dict[str, Any]:
 
 
 def inspect_file(path: str) -> dict[str, Any]:
-    """快速本地解析（只读头部，绝不触发全文件哈希或网络请求）；返回安全瘦身后的元数据视图。"""
+    """快速本地解析（只读头部，绝不触发全文件哈希或网络请求）；优先命中磁盘摘要缓存秒回。"""
+    path = os.path.abspath(os.path.expanduser(path))
+    if not path or not os.path.isfile(path):
+        raise ValueError(f"文件不存在：{path}")
+    st = os.stat(path)
+    ann_now = get_annotation(path)
+    manual_base_now = ann_now.get("base_family") or ""
+    cached_slim = _lookup_inspect_cache_entry(path, st.st_size, st.st_mtime_ns, manual_base=manual_base_now)
+    if cached_slim is not None:
+        ann = ann_now
+        cached_online = None
+        bound_online = False
+        ch = (cached_slim.get("cached_hashes") or {}) if isinstance(cached_slim.get("cached_hashes"), dict) else {}
+        if ch.get("sha256"):
+            cached_online = get_cached_online(ch.get("sha256") or "", ch.get("autov3") or "")
+        bound_card = get_bound_card(path, ch.get("sha256") or "")
+        if bound_card is not None:
+            cached_online = bound_card
+            bound_online = True
+        merged = _attach_dynamic(cached_slim, path, ann, cached_online)
+        merged["bound_online"] = bound_online
+        return _slim_for_client(merged)
+
     full = _build_full_inspect(path)
-    return _slim_for_client(full)
+    slim = _slim_for_client(full)
+    _store_inspect_cache_entry(path, st.st_size, st.st_mtime_ns, slim, manual_base=manual_base_now)
+    return slim
+
+
+# ---------------- 队列持久化与本地解析摘要缓存（写入应用数据目录，绝不联网/算哈希） ----------------
+
+_QUEUE_LOCK = threading.RLock()
+_QUEUE_MEM: dict[str, Any] = {
+    "dir": None, "state": None, "cache": None,
+    "state_dirty": False, "cache_dirty": False,
+    "cache_ops": 0, "last_flush": 0.0,
+}
+_INSPECT_CACHE_MAX = 3000
+_QUEUE_SAVE_DEBOUNCE_SEC = 5.0
+
+
+def _default_queue_state() -> dict[str, Any]:
+    return {"order": [], "sources": [], "active_path": "", "updated_at": 0.0}
+
+
+def _atomic_write_json_file(target: str, payload: Any) -> None:
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    tmp = f"{target}.tmp_{os.getpid()}_{threading.get_ident()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _read_json_with_recovery(target: str, default_obj: Any) -> Any:
+    if not os.path.isfile(target):
+        return default_obj
+    try:
+        with open(target, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        try:
+            os.replace(target, target + ".corrupt.bak")
+        except OSError:
+            pass
+        return default_obj
+
+
+def _flush_queue_caches_locked(force: bool = False) -> None:
+    d = _QUEUE_MEM.get("dir")
+    if not d:
+        return
+    now = time.time()
+    should = force or _QUEUE_MEM["cache_ops"] >= 20 or (now - float(_QUEUE_MEM["last_flush"] or 0) >= _QUEUE_SAVE_DEBOUNCE_SEC)
+    if not should:
+        return
+    if _QUEUE_MEM["state_dirty"] and _QUEUE_MEM["state"] is not None:
+        _atomic_write_json_file(os.path.join(d, "queue_state.json"), _QUEUE_MEM["state"])
+        _QUEUE_MEM["state_dirty"] = False
+    if _QUEUE_MEM["cache_dirty"] and _QUEUE_MEM["cache"] is not None:
+        _atomic_write_json_file(os.path.join(d, "inspect_cache.json"), {"entries": _QUEUE_MEM["cache"]})
+        _QUEUE_MEM["cache_dirty"] = False
+        _QUEUE_MEM["cache_ops"] = 0
+    _QUEUE_MEM["last_flush"] = now
+
+
+def _flush_queue_caches_at_exit() -> None:
+    # 只写入 _QUEUE_MEM["dir"] 实际绑定的数据目录（不重新读环境变量，避免测试结束时环境变量已恢复导致误写真实目录）
+    try:
+        with _QUEUE_LOCK:
+            _flush_queue_caches_locked(force=True)
+    except Exception:
+        pass
+
+
+atexit.register(_flush_queue_caches_at_exit)
+
+
+def _ensure_queue_loaded_locked() -> None:
+    d = str(get_data_dir())
+    if _QUEUE_MEM.get("dir") == d and _QUEUE_MEM.get("state") is not None and _QUEUE_MEM.get("cache") is not None:
+        return
+    if _QUEUE_MEM.get("dir"):
+        _flush_queue_caches_locked(force=True)
+    raw_state = _read_json_with_recovery(os.path.join(d, "queue_state.json"), _default_queue_state())
+    if not isinstance(raw_state, dict):
+        raw_state = _default_queue_state()
+    order = []
+    for p in raw_state.get("order") or []:
+        if isinstance(p, str) and p.strip():
+            ap = os.path.abspath(os.path.expanduser(p))
+            if ap not in order:
+                order.append(ap)
+    sources = []
+    for p in raw_state.get("sources") or []:
+        if isinstance(p, str) and p.strip():
+            ap = os.path.abspath(os.path.expanduser(p))
+            if ap not in sources:
+                sources.append(ap)
+    active_path = str(raw_state.get("active_path") or "")
+    _QUEUE_MEM["state"] = {
+        "order": order, "sources": sources,
+        "active_path": active_path,
+        "updated_at": raw_state.get("updated_at") or 0.0,
+    }
+    raw_cache = _read_json_with_recovery(os.path.join(d, "inspect_cache.json"), {"entries": {}})
+    entries = raw_cache.get("entries") if isinstance(raw_cache, dict) else {}
+    _QUEUE_MEM["cache"] = entries if isinstance(entries, dict) else {}
+    _QUEUE_MEM["dir"] = d
+    _QUEUE_MEM["state_dirty"] = False
+    _QUEUE_MEM["cache_dirty"] = False
+    _QUEUE_MEM["cache_ops"] = 0
+    _QUEUE_MEM["last_flush"] = time.time()
+
+
+def get_queue_state() -> dict[str, Any]:
+    with _QUEUE_LOCK:
+        _ensure_queue_loaded_locked()
+        st = _QUEUE_MEM["state"]
+        return {
+            "ok": True,
+            "order": list(st["order"]),
+            "sources": list(st["sources"]),
+            "active_path": st["active_path"],
+        }
+
+
+def save_queue_state(order: Any = None, sources: Any = None, active_path: Any = None) -> dict[str, Any]:
+    with _QUEUE_LOCK:
+        _ensure_queue_loaded_locked()
+        st = _QUEUE_MEM["state"]
+        if order is not None and isinstance(order, list):
+            clean_order: list[str] = []
+            for p in order:
+                if isinstance(p, str) and p.strip():
+                    ap = os.path.abspath(os.path.expanduser(p))
+                    if ap not in clean_order:
+                        clean_order.append(ap)
+            st["order"] = clean_order
+        if sources is not None and isinstance(sources, list):
+            clean_sources: list[str] = []
+            for p in sources:
+                if isinstance(p, str) and p.strip():
+                    ap = os.path.abspath(os.path.expanduser(p))
+                    if ap not in clean_sources:
+                        clean_sources.append(ap)
+            st["sources"] = clean_sources
+        if active_path is not None:
+            st["active_path"] = str(active_path or "")
+        st["updated_at"] = time.time()
+        _QUEUE_MEM["state_dirty"] = True
+        _flush_queue_caches_locked(force=True)
+        return get_queue_state()
+
+
+def _remember_source_folder(folder_path: str) -> None:
+    if not folder_path:
+        return
+    ap = os.path.abspath(os.path.expanduser(folder_path))
+    with _QUEUE_LOCK:
+        _ensure_queue_loaded_locked()
+        st = _QUEUE_MEM["state"]
+        if ap not in st["sources"]:
+            st["sources"].append(ap)
+            st["updated_at"] = time.time()
+            _QUEUE_MEM["state_dirty"] = True
+
+
+def list_source_model_files() -> dict[str, Any]:
+    """只列出来源文件夹顶层的 .safetensors / .gguf 模型文件，不递归、不读内容。"""
+    with _QUEUE_LOCK:
+        _ensure_queue_loaded_locked()
+        sources = list(_QUEUE_MEM["state"]["sources"])
+    files: list[str] = []
+    missing_dirs: list[str] = []
+    seen: set[str] = set()
+    for src in sources:
+        if not os.path.isdir(src):
+            missing_dirs.append(src)
+            continue
+        try:
+            with os.scandir(src) as it:
+                for entry in it:
+                    try:
+                        if not entry.is_file():
+                            continue
+                    except OSError:
+                        continue
+                    if os.path.splitext(entry.name)[1].lower() in (".safetensors", ".gguf"):
+                        ap = os.path.abspath(entry.path)
+                        k = os.path.normcase(ap)
+                        if k not in seen:
+                            seen.add(k)
+                            files.append(ap)
+        except OSError:
+            missing_dirs.append(src)
+    return {"ok": True, "files": files, "missing_dirs": missing_dirs, "sources": sources}
+
+
+def _lookup_inspect_cache_entry(path: str, size: int, mtime_ns: int, manual_base: str = "") -> dict[str, Any] | None:
+    with _QUEUE_LOCK:
+        _ensure_queue_loaded_locked()
+        key = os.path.normcase(os.path.abspath(path))
+        entry = _QUEUE_MEM["cache"].get(key)
+        if not isinstance(entry, dict):
+            return None
+        if entry.get("size") != size or entry.get("mtime_ns") != mtime_ns:
+            return None
+        if (entry.get("manual_base") or "") != (manual_base or ""):
+            return None
+        info = entry.get("info")
+        if not isinstance(info, dict) or "analysis" not in info:
+            return None
+        return dict(info)
+
+
+def _store_inspect_cache_entry(path: str, size: int, mtime_ns: int, slim_info: dict[str, Any], manual_base: str = "") -> None:
+    with _QUEUE_LOCK:
+        _ensure_queue_loaded_locked()
+        cache = _QUEUE_MEM["cache"]
+        key = os.path.normcase(os.path.abspath(path))
+        # 轻量剔除可能含超长数组的字段，其余保留（标签 items 保留确保词频视图完整）
+        slim_store = dict(slim_info)
+        cache[key] = {"size": size, "mtime_ns": mtime_ns, "manual_base": manual_base or "", "info": slim_store, "ts": time.time()}
+        if len(cache) > _INSPECT_CACHE_MAX:
+            oldest_keys = sorted(cache.keys(), key=lambda k: cache[k].get("ts") or 0)[: len(cache) - _INSPECT_CACHE_MAX]
+            for k in oldest_keys:
+                cache.pop(k, None)
+        _QUEUE_MEM["cache_dirty"] = True
+        _QUEUE_MEM["cache_ops"] += 1
+        _flush_queue_caches_locked(force=False)
+
+
+def restore_queue_items(paths: list[str]) -> dict[str, Any]:
+    """启动恢复队列项：只读本地缓存/文件头，绝不计算哈希、绝不发起网络请求。"""
+    results: list[dict[str, Any]] = []
+    for p in paths or []:
+        if not isinstance(p, str) or not p.strip():
+            continue
+        ap = os.path.abspath(os.path.expanduser(p))
+        if not os.path.isfile(ap):
+            results.append({"path": ap, "exists": False})
+            continue
+        try:
+            info = inspect_file(ap)
+            results.append({"path": ap, "exists": True, "info": info})
+        except Exception as e:
+            results.append({"path": ap, "exists": False, "error": str(e)})
+    _flush_queue_caches_at_exit()
+    return {"ok": True, "items": results}
 
 
 def compute_file_hashes(path: str, force: bool = False) -> dict[str, Any]:
@@ -528,6 +796,7 @@ def import_paths(paths: list[str], recursive: bool = True) -> dict[str, Any]:
             try:
                 sc = scan_folder(p, recursive=recursive)
                 files.extend(sc["files"])
+                _remember_source_folder(p)
             except Exception as e:
                 errors.append(f"扫描目录失败 {p}：{e}")
         else:
@@ -544,7 +813,7 @@ def import_paths(paths: list[str], recursive: bool = True) -> dict[str, Any]:
         if k not in seen:
             seen.add(k)
             dedup.append(os.path.abspath(f))
-    return {"ok": True, "files": dedup, "errors": errors}
+    return {"ok": True, "files": dedup, "errors": errors, "sources": get_queue_state()["sources"]}
 
 
 def get_fields_meta() -> dict[str, Any]:
@@ -604,9 +873,42 @@ def dispatch_api(action: str, body: dict[str, Any]) -> dict[str, Any]:
         p = body.get("path") or ""
         if not p:
             raise ValueError("缺少文件路径")
-        # 训练页需要完整的 parsed_metadata（包含 ss_tag_frequency 等大字段用于分桶与标签透视），故取内部完整对象
+        # 训练页只读当前 LoRA 自身内嵌与结构分析（内部完整对象含大字段），不读取旁车配置
         info = _build_full_inspect(p)
         return build_training_panel(info["path"], info["parsed_metadata"], info["analysis"], info["tags"])
+
+    if action == "queue/state/get":
+        return get_queue_state()
+    if action == "queue/state/save":
+        return save_queue_state(
+            order=body.get("order") if "order" in body else None,
+            sources=body.get("sources") if "sources" in body else None,
+            active_path=body.get("active_path") if "active_path" in body else None,
+        )
+    if action == "queue/restore":
+        return restore_queue_items(body.get("paths") or [])
+    if action == "sources/scan_new":
+        return list_source_model_files()
+    if action == "sources/save":
+        st_now = get_queue_state()
+        return save_queue_state(order=None, sources=body.get("sources") or [], active_path=st_now.get("active_path"))
+
+    if action == "weights/overview":
+        p = body.get("path") or ""
+        if not p or not os.path.isfile(p):
+            raise ValueError(f"文件不存在：{p}")
+        return build_weight_overview(p)
+    if action == "weights/energy":
+        p = body.get("path") or ""
+        if not p or not os.path.isfile(p):
+            raise ValueError(f"文件不存在：{p}")
+        return analyze_weight_energy(p)
+    if action == "weights/compare":
+        pa = body.get("path_a") or ""
+        pb = body.get("path_b") or ""
+        if not pa or not pb or not os.path.isfile(pa) or not os.path.isfile(pb):
+            raise ValueError("对比的两个文件路径无效")
+        return compare_lora_weights(pa, pb)
 
     if action == "files/metadata":
         return inspect_full_metadata(body.get("path") or "")

@@ -2,3 +2,4 @@ pywebview>=6.0
 httpx[socks]>=0.27
 Pillow>=10.0
 PyYAML>=6.0
+numpy>=1.26

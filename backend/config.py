@@ -29,7 +29,12 @@ DEFAULT_SUMMARY_FIELDS = (
 DEFAULT_CONFIG: dict[str, Any] = {
     # 外观与展示
     "theme": "system",  # system / light / dark
-    "windowTitleBar": "frameless",  # frameless（默认无边框+交通灯）/ native（系统原生标题栏，重启生效）
+    "windowTitleBar": "frameless",  # 窗口标题栏模式：frameless（无边框右上角窗控）/ native（系统原生标题栏）
+    "restoreQueueOnStartup": True,
+    "autoSyncSourceFolders": False,
+    "uiDensity": "comfortable",
+    "sidebarWidth": 296,
+    "showStatusBar": True,
     "showUndefined": False,
     "summaryFields": DEFAULT_SUMMARY_FIELDS,
     "language": "zh-CN",
@@ -136,6 +141,17 @@ def save_config(cfg: dict[str, Any]) -> dict[str, Any]:
         merged["webBaseUrl"] = str(merged["webBaseUrl"] or DEFAULT_CONFIG["webBaseUrl"]).strip().rstrip("/")
         merged["mirrorApiBaseUrl"] = str(merged["mirrorApiBaseUrl"] or "").strip().rstrip("/")
         merged["mirrorWebBaseUrl"] = str(merged["mirrorWebBaseUrl"] or "").strip().rstrip("/")
+        if merged.get("windowTitleBar") not in ("frameless", "native"):
+            merged["windowTitleBar"] = "frameless"
+        merged["restoreQueueOnStartup"] = bool(merged.get("restoreQueueOnStartup", True))
+        merged["autoSyncSourceFolders"] = bool(merged.get("autoSyncSourceFolders", False))
+        if merged.get("uiDensity") not in ("comfortable", "compact"):
+            merged["uiDensity"] = "comfortable"
+        try:
+            merged["sidebarWidth"] = max(220, min(520, int(merged.get("sidebarWidth", 296))))
+        except Exception:
+            merged["sidebarWidth"] = 296
+        merged["showStatusBar"] = bool(merged.get("showStatusBar", True))
 
         p = _config_path()
         fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".cfg_", suffix=".tmp")

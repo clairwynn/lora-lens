@@ -20,6 +20,58 @@ const BASE_NAME_SHORT = (fam) => {
   return fam.replace(/\s*\(.*?\)\s*/g, '').replace('家族', '');
 };
 
+// ============================ 拖拽蒙层状态（全局统一复位，杜绝残留） ============================
+
+let _lastDragOverAt = 0;
+const _recentDropSigs = new Map();
+
+function resetDropOverlay() {
+  _lastDragOverAt = 0;
+  const overlay = document.getElementById('drop-overlay');
+  if (overlay) {
+    overlay.hidden = true;
+    overlay.style.display = 'none';
+    overlay.classList.remove('visible', 'show', 'active');
+  }
+  document.body.classList.remove('is-dragover', 'native-dragging');
+}
+
+function showDropOverlay() {
+  _lastDragOverAt = Date.now();
+  const overlay = document.getElementById('drop-overlay');
+  if (overlay) {
+    overlay.style.display = '';
+    overlay.hidden = false;
+    overlay.classList.add('visible');
+  }
+  document.body.classList.add('is-dragover');
+}
+
+// 心跳兜底：拖拽物离开窗口或系统拖放被取消后不再产生 dragover，750ms 无心跳自动收起
+setInterval(() => {
+  const overlay = document.getElementById('drop-overlay');
+  if (!overlay || overlay.hidden) return;
+  if (!_lastDragOverAt || Date.now() - _lastDragOverAt > 750) resetDropOverlay();
+}, 250);
+
+// ============================ 队列持久化防抖 ============================
+
+let _queuePersistTimer = null;
+function scheduleQueuePersist() {
+  try {
+    localStorage.setItem('lens.lastQueueOrder', JSON.stringify(state.order.slice(0, 1000)));
+    localStorage.setItem('lens.lastActivePath', state.activePath || '');
+  } catch (e) { /* ignore */ }
+  clearTimeout(_queuePersistTimer);
+  _queuePersistTimer = setTimeout(() => {
+    api('queue/state/save', {
+      order: state.order.slice(),
+      sources: (state.sources || []).slice(),
+      active_path: state.activePath || '',
+    }).catch(() => {});
+  }, 450);
+}
+
 // ============================ 启动入口 ============================
 
 function initWindowBridgeListeners() {
@@ -48,6 +100,7 @@ async function init() {
     state.labels = metaRes.labels || {};
     state.descriptions = metaRes.descriptions || {};
     applyTheme(state.config.theme);
+    applyUiPrefs();
     try { localStorage.setItem('lens.themeCache', state.config.theme || 'system'); } catch (e) {}
     renderTopbar();
   } catch (e) {
@@ -59,6 +112,7 @@ async function init() {
   }).catch(() => {});
 
   state.ready = true;
+  restoreSessionQueue().catch(() => {});
 }
 
 // ============================ 全局事件与快捷键 ============================
@@ -79,6 +133,8 @@ function bindGlobalEvents() {
     btn.addEventListener('click', () => switchTab(btn.getAttribute('data-tab')));
   });
 
+  initQueueTools();
+
   document.addEventListener('keydown', (e) => {
     const key = (e.key || '').toLowerCase();
     if (e.ctrlKey && !e.shiftKey && key === 'o') {
@@ -87,6 +143,9 @@ function bindGlobalEvents() {
     } else if (e.ctrlKey && e.shiftKey && key === 'o') {
       e.preventDefault();
       pickAndImportFolder();
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && key === 'arrowleft') {
+      e.preventDefault();
+      goBackModelHistory();
     } else if (e.ctrlKey && key === 's') {
       e.preventDefault();
       handleSaveShortcut();
@@ -98,34 +157,42 @@ function bindGlobalEvents() {
     }
   });
 
-  // 拖放：JS 层负责视觉遮罩与阻止浏览器默认打开行为；路径由 Python 原生桥回传
-  let dragDepth = 0;
-  const overlay = document.getElementById('drop-overlay');
+  // 拖放：JS 负责视觉遮罩并在捕获阶段/原生桥/超时心跳多路复位；
+  // Python 原生桥在 body 冒泡阶段收集 pywebviewFullPath 后调用 onNativeDrop。
   window.addEventListener('dragenter', (e) => {
     e.preventDefault();
-    dragDepth++;
-    if (overlay) overlay.hidden = false;
-  });
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    showDropOverlay();
+  }, true);
   window.addEventListener('dragover', (e) => {
     e.preventDefault();
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-  });
+    showDropOverlay();
+  }, true);
   window.addEventListener('dragleave', (e) => {
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0 && overlay) overlay.hidden = true;
-  });
+    // 若离开的是窗口外边界（relatedTarget 为 null 且坐标贴边），立即收起
+    if (e.relatedTarget === null) {
+      const x = e.clientX, y = e.clientY;
+      if (x <= 2 || y <= 2 || x >= window.innerWidth - 2 || y >= window.innerHeight - 2) resetDropOverlay();
+    }
+  }, true);
+  // 捕获阶段只复位视觉状态、不拦截传播，让 Python 原生 body 拖放桥照常收到事件
+  window.addEventListener('drop', () => { resetDropOverlay(); }, true);
   window.addEventListener('drop', (e) => {
     e.preventDefault();
     e.stopPropagation();
-    dragDepth = 0;
-    if (overlay) overlay.hidden = true;
+    resetDropOverlay();
     // 部分 WebView2 环境可直接从 File 对象拿到本地路径；否则等 Python DOM 桥调用 onNativeDrop
     const files = e.dataTransfer ? Array.from(e.dataTransfer.files || []) : [];
     const directPaths = files.map(f => f.path || f.pywebviewFullPath).filter(Boolean);
     if (directPaths.length) {
       dispatchDroppedPaths(directPaths);
     }
+    setTimeout(resetDropOverlay, 300);
   });
+  window.addEventListener('dragend', () => resetDropOverlay(), true);
+  window.addEventListener('blur', () => resetDropOverlay());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) resetDropOverlay(); });
 
   // 队列列表事件委托（只绑定一次，配合 DOM 节点复用，切换选中不重绑监听器）
   ensureQueueEventDelegation();
@@ -137,7 +204,9 @@ function bindGlobalEvents() {
 
   // Python 原生拖放桥入口（app.py 中 window.dom.body.on('drop') 收集 pywebviewFullPath 后调用）
   window.LensApp = {
+    hideDropOverlay() { resetDropOverlay(); },
     onNativeDrop(paths) {
+      resetDropOverlay();
       if (Array.isArray(paths) && paths.length) {
         dispatchDroppedPaths(paths);
       }
@@ -216,8 +285,18 @@ function promptPathsModal(title) {
 }
 
 function dispatchDroppedPaths(paths) {
-  const imagePaths = paths.filter(p => /\.(png|webp)$/i.test(String(p)));
-  const modelPaths = paths.filter(p => !/\.(png|webp)$/i.test(String(p)));
+  resetDropOverlay();
+  const clean = (paths || []).map(p => String(p || '')).filter(Boolean);
+  if (!clean.length) return;
+  const sig = clean.slice().sort().join('\n');
+  const now = Date.now();
+  if (_recentDropSigs.has(sig) && now - _recentDropSigs.get(sig) < 2000) return;
+  _recentDropSigs.set(sig, now);
+  if (_recentDropSigs.size > 30) {
+    for (const [k, t] of _recentDropSigs) if (now - t > 10000) _recentDropSigs.delete(k);
+  }
+  const imagePaths = clean.filter(p => /\.(png|webp)$/i.test(String(p)));
+  const modelPaths = clean.filter(p => !/\.(png|webp)$/i.test(String(p)));
   if (modelPaths.length) {
     importPathsFlow(modelPaths, true);
   }
@@ -231,7 +310,8 @@ async function importPathsFlow(rawPaths, recursive = true) {
   return enqueueImportedPaths(rawPaths, recursive, true);
 }
 
-async function enqueueImportedPaths(paths, recursive = true, activate = true) {
+async function enqueueImportedPaths(paths, recursive = true, activate = true, opts = {}) {
+  resetDropOverlay();
   let res;
   try {
     res = await api('files/import', { paths, recursive: !!recursive });
@@ -243,20 +323,25 @@ async function enqueueImportedPaths(paths, recursive = true, activate = true) {
     toast(res.errors[0], 'warn', 3800, res.errors.length > 1 ? `另有 ${res.errors.length - 1} 条导入提示` : '');
   }
   const filePaths = res.files || [];
+  if (Array.isArray(res.sources)) state.sources = res.sources;
   if (!filePaths.length) {
     toast('没有找到可导入的模型文件（支持 .safetensors / .gguf / .ckpt / .pt）', 'info');
+    scheduleQueuePersist();
     return [];
   }
 
   const newPaths = [];
   for (const p of filePaths) {
     if (!state.items.has(p)) {
-      state.items.set(p, createItemShell(p));
+      const shell = createItemShell(p);
+      if (opts.skipAutoOnline) shell._skipAutoOnline = true;
+      state.items.set(p, shell);
       state.order.push(p);
       newPaths.push(p);
     }
   }
   renderQueueList();
+  scheduleQueuePersist();
 
   if (activate) {
     const first = newPaths[0] || filePaths.find(p => state.items.has(p));
@@ -265,10 +350,12 @@ async function enqueueImportedPaths(paths, recursive = true, activate = true) {
     }
   }
   if (newPaths.length) {
-    const msg = newPaths.length === filePaths.length ? `已导入 ${newPaths.length} 个模型` : `新增导入 ${newPaths.length} 个模型（其余已在队列中）`;
-    toast(msg, 'success', 2200);
+    if (!opts.silentToast) {
+      const msg = newPaths.length === filePaths.length ? `已导入 ${newPaths.length} 个模型` : `新增导入 ${newPaths.length} 个模型（其余已在队列中）`;
+      toast(msg, 'success', 2200);
+    }
     // 并发解析头部（4 并发）
-    runPool(newPaths.map(p => () => loadSingleInspect(p)), 4);
+    runPool(newPaths.map(p => () => loadSingleInspect(p, opts)), 4);
   }
   return filePaths;
 }
@@ -285,19 +372,22 @@ function runPool(tasks, concurrency) {
   return Promise.all(workers);
 }
 
-async function loadSingleInspect(path) {
+async function loadSingleInspect(path, opts = {}) {
   const item = state.items.get(path);
   if (!item) return;
+  if (opts.skipAutoOnline) item._skipAutoOnline = true;
   item.loading = true;
   if (state.activePath === path) renderActiveView();
   try {
     const info = await api('files/inspect', { path });
     if (info.ok === false) throw new Error(info.error || '解析失败');
-    applyFreshInfo(item, info);
+    applyFreshInfo(item, info, opts);
     scheduleQueueRender();
+    scheduleQueuePersist();
+    renderStatusBar();
 
-    // 首次解析后根据设置触发后台哈希计算与自动在线查询
-    if (!item._hashStarted) {
+    // 首次解析后根据设置触发后台哈希计算与自动在线查询（启动缓存恢复时跳过）
+    if (!item._hashStarted && !opts.skipAutoOnline && !item._skipAutoOnline) {
       item._hashStarted = true;
       if (state.config.autoComputeHash !== false) {
         ensureHash(item, false);
@@ -336,7 +426,7 @@ function mergeSlimRaw(prevInfo, nextInfo) {
   return nextInfo;
 }
 
-function applyFreshInfo(item, info) {
+function applyFreshInfo(item, info, opts = {}) {
   info = mergeSlimRaw(item.info, info);
   item.info = info;
   item.loading = false;
@@ -358,7 +448,7 @@ function applyFreshInfo(item, info) {
       item.online.fromCache = true;
       item.online.status = 'done';
     }
-    if (item._hashStarted === undefined || !item._autoLookupChecked) {
+    if ((item._hashStarted === undefined || !item._autoLookupChecked) && !opts.skipAutoOnline && !item._skipAutoOnline) {
       item._autoLookupChecked = true;
       if (state.config.autoOnlineLookup !== false && !item.online.card && !info.cached_online) {
         ensureHash(item, false).then(() => queueAutoOnlineLookup(item));
@@ -440,7 +530,7 @@ async function refreshInspectedPaths(paths) {
 
 // ============================ 队列选择 / 删除 / 未保存保护 ============================
 
-async function selectModel(path, force = false) {
+async function selectModel(path, force = false, opts = {}) {
   if (!state.items.has(path)) return;
   if (state.activePath === path && !force) return;
 
@@ -458,16 +548,29 @@ async function selectModel(path, force = false) {
     }
   }
 
+  const prevPath = state.activePath;
   state.activePath = path;
   promoteActiveHashTask();
-  if (state.activeTab === 'meta' && item && item.info && item.info.metadata_slim) {
-    ensureFullMeta(item).then(ok => {
+  const targetIt = state.items.get(path);
+  if (state.activeTab === 'meta' && targetIt && targetIt.info && targetIt.info.metadata_slim) {
+    ensureFullMeta(targetIt).then(ok => {
       if (ok && state.activePath === path && state.activeTab === 'meta') renderActiveView();
     });
   }
+  // 历史返回栈与最近模型页签
+  if (prevPath && prevPath !== path && !opts.skipHistory) {
+    state.historyBack = (state.historyBack || []).filter(p => p !== prevPath);
+    state.historyBack.push(prevPath);
+    if (state.historyBack.length > 40) state.historyBack.shift();
+  }
+  state.recentPaths = [path, ...(state.recentPaths || []).filter(p => p !== path)].slice(0, 8);
+
   if (!syncQueueActiveSelection()) renderQueueList();
   renderTopbar();
   renderActiveView();
+  renderWorkspaceBar();
+  renderStatusBar();
+  scheduleQueuePersist();
 }
 
 // 仅切换队列选中态（不动其他行、不重建列表）并滚动到可视区
@@ -571,9 +674,14 @@ async function removeItemFromQueue(path) {
     state.activePath = null;
     if (nextPath) await selectModel(nextPath, true);
   }
+  state.recentPaths = (state.recentPaths || []).filter(p => state.items.has(p));
+  state.historyBack = (state.historyBack || []).filter(p => state.items.has(p));
   renderQueueList();
   renderTopbar();
   renderActiveView();
+  renderWorkspaceBar();
+  renderStatusBar();
+  scheduleQueuePersist();
 }
 
 function switchTab(tab) {
@@ -651,7 +759,7 @@ async function doHashTask({ item, force, resolve }) {
     if (state.activePath === item.path) {
       if (state.activeTab === 'online') renderOnlineOnly();
     }
-    if (!force && state.config.autoOnlineLookup !== false) {
+    if (!force && state.config.autoOnlineLookup !== false && !item._skipAutoOnline) {
       queueAutoOnlineLookup(item);
     }
   } catch (e) {
@@ -671,7 +779,7 @@ let autoOnlineRunning = false;
 let _autoOnlineDebounce = null;
 
 function queueAutoOnlineLookup(item) {
-  if (!item || autoOnlinePending.has(item.path)) return;
+  if (!item || item._skipAutoOnline || autoOnlinePending.has(item.path)) return;
   autoOnlinePending.add(item.path);
   autoOnlineQueue.push(item);
   // 180ms 去抖：连续批量完成哈希时合并触发，避免密集联网
@@ -857,6 +965,7 @@ function _createQueueRec(p) {
   const el = document.createElement('div');
   el.className = 'queue-item';
   el.setAttribute('data-qpath', p);
+  el.setAttribute('data-qkey', p);
   el.title = `${p}\n右键：分类 / 家族 / 训练基底 / 对比操作`;
   el.innerHTML = `
     <button class="q-cmp-check" type="button" data-qcmp="${escapeAttr(p)}" title="勾选加入参数对比"></button>
@@ -1021,22 +1130,92 @@ function _updateQueueRow(rec, p, it) {
 }
 
 let _queueMountToken = 0;
+const _queueGroupNodes = new Map();
 
-function _orderQueueDom(listEl, matched) {
-  const allowed = new Set(matched);
+function _groupInfoForPath(p) {
+  const it = state.items.get(p);
+  const mode = state.queueGroupBy || 'none';
+  if (mode === 'family') {
+    const fam = (it && it.info && it.info.analysis && (it.info.analysis.base_family || it.info.analysis.family_label)) || '解析中 / 未知家族';
+    return String(fam || '未知家族');
+  }
+  if (mode === 'category') {
+    const cat = (it && it.info && it.info.analysis && it.info.analysis.category) || '未分类';
+    return String(cat || '未分类');
+  }
+  return '';
+}
+
+function _buildQueueEntries(matchedPaths) {
+  const mode = state.queueGroupBy || 'none';
+  if (mode === 'none') return matchedPaths.map(p => ({ kind: 'item', path: p, key: p }));
+  const buckets = new Map();
+  for (const p of matchedPaths) {
+    const g = _groupInfoForPath(p);
+    if (!buckets.has(g)) buckets.set(g, []);
+    buckets.get(g).push(p);
+  }
+  const groupNames = Array.from(buckets.keys()).sort((a, b) => {
+    if (a === '未分类') return 1;
+    if (b === '未分类') return -1;
+    if (a === '解析中 / 未知家族') return 1;
+    if (b === '解析中 / 未知家族') return -1;
+    return a.localeCompare(b, 'zh-CN');
+  });
+  const entries = [];
+  for (const g of groupNames) {
+    const ps = buckets.get(g);
+    const key = `group:${g}`;
+    entries.push({ kind: 'group', key, label: g, count: ps.length });
+    for (const p of ps) entries.push({ kind: 'item', path: p, key: p });
+  }
+  return entries;
+}
+
+function _ensureGroupHeaderNode(entry) {
+  let el = _queueGroupNodes.get(entry.key);
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'q-group-header';
+    el.setAttribute('data-qkey', entry.key);
+    _queueGroupNodes.set(entry.key, el);
+  }
+  const labelHtml = `<span class="q-group-label">${escapeHtml(entry.label)}</span>`;
+  if (el.dataset.label !== entry.label) {
+    el.innerHTML = labelHtml;
+    el.dataset.label = entry.label;
+  }
+  let cntEl = el.querySelector('.q-group-count');
+  if (!cntEl) {
+    cntEl = document.createElement('span');
+    cntEl.className = 'q-group-count';
+    el.appendChild(cntEl);
+  }
+  const txt = String(entry.count);
+  if (cntEl.textContent !== txt) cntEl.textContent = txt;
+  return el;
+}
+
+function _orderQueueDom(listEl, entries) {
+  const allowed = new Set(entries.map(e => e.key));
   for (const child of Array.from(listEl.children)) {
-    const cp = child.getAttribute && child.getAttribute('data-qpath');
-    if (cp && !allowed.has(cp)) listEl.removeChild(child);
+    if (child === _queueEmptyEl) continue;
+    const ck = child.getAttribute('data-qkey');
+    if (!ck || !allowed.has(ck)) listEl.removeChild(child);
+  }
+  // 清理不再使用的分组节点缓存
+  for (const k of Array.from(_queueGroupNodes.keys())) {
+    if (!allowed.has(k)) _queueGroupNodes.delete(k);
   }
   let cursor = listEl.firstChild;
-  for (const p of matched) {
-    const rec = _queueNodeMap.get(p);
-    if (!rec) continue;
-    const node = rec.el;
+  for (const entry of entries) {
+    const node = entry.kind === 'group'
+      ? _ensureGroupHeaderNode(entry)
+      : (_queueNodeMap.get(entry.path) && _queueNodeMap.get(entry.path).el);
+    if (!node) continue;
     if (cursor === node) {
       cursor = node.nextSibling;
     } else {
-      // 未挂载节点由 insertBefore 自动挂载到正确位置；已挂载错位节点移动到目标位置；已在正确位置零操作复用
       listEl.insertBefore(node, cursor);
     }
   }
@@ -1071,11 +1250,14 @@ function renderQueueList() {
     matchedSet.add(p);
   }
 
+  const entries = _buildQueueEntries(matched);
+  const allowedKeys = new Set(entries.map(e => e.key));
+
   // 仅移除本次搜索隐藏（但仍在队列中）的已挂载 DOM 节点，节点本身保留在 Map 中复用
   for (const child of Array.from(listEl.children)) {
     if (child === _queueEmptyEl) continue;
-    const cp = child.getAttribute('data-qpath');
-    if (cp && !matchedSet.has(cp)) listEl.removeChild(child);
+    const ck = child.getAttribute('data-qkey');
+    if (!ck || !allowedKeys.has(ck)) listEl.removeChild(child);
   }
 
   if (!matched.length) {
@@ -1115,7 +1297,7 @@ function renderQueueList() {
   }
 
   // 顺序对齐：只针对当前已挂载的节点调整位置
-  _orderQueueDom(listEl, matched);
+  _orderQueueDom(listEl, entries);
 
   if (pendingPaths.length) {
     const token = ++_queueMountToken;
@@ -1134,7 +1316,8 @@ function renderQueueList() {
         _updateQueueRow(rec, p, state.items.get(p));
         if (rec.el.parentNode !== listEl) listEl.appendChild(rec.el);
       }
-      _orderQueueDom(listEl, state.order.filter(p => matchedSet.has(p)));
+      const curEntries = _buildQueueEntries(state.order.filter(p => matchedSet.has(p) && state.items.has(p)));
+      _orderQueueDom(listEl, curEntries);
       if (idx < pendingPaths.length) requestAnimationFrame(step);
     };
     requestAnimationFrame(step);
@@ -1414,7 +1597,392 @@ function mergeTagsIntoPrompt(item, tags) {
   return added;
 }
 
+// ============================ 界面偏好、侧栏分组/调宽、历史返回与启动缓存恢复 ============================
+
+function applyUiPrefs() {
+  const compact = state.config.uiDensity === 'compact';
+  document.documentElement.classList.toggle('density-compact', compact);
+  document.body.classList.toggle('density-compact', compact);
+  const w = Number(state.config.sidebarWidth);
+  if (w >= 220 && w <= 520) {
+    document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
+  }
+  const sb = document.getElementById('statusbar');
+  if (sb) {
+    sb.hidden = state.config.showStatusBar === false;
+    renderStatusBar();
+  }
+  syncQueueGroupButtons();
+}
+
+function syncQueueGroupButtons() {
+  const mode = state.queueGroupBy || 'none';
+  document.querySelectorAll('#queue-group-seg [data-qgroup-mode]').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-qgroup-mode') === mode);
+  });
+}
+
+function initQueueTools() {
+  try {
+    const savedGroup = localStorage.getItem('lens.queueGroupBy');
+    if (['none', 'family', 'category'].includes(savedGroup)) state.queueGroupBy = savedGroup;
+  } catch (e) { /* ignore */ }
+  syncQueueGroupButtons();
+
+  document.querySelectorAll('#queue-group-seg [data-qgroup-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.getAttribute('data-qgroup-mode') || 'none';
+      state.queueGroupBy = mode;
+      try { localStorage.setItem('lens.queueGroupBy', mode); } catch (e) {}
+      syncQueueGroupButtons();
+      renderQueueList();
+    });
+  });
+
+  const moreBtn = document.getElementById('btn-queue-more');
+  if (moreBtn) moreBtn.addEventListener('click', () => openQueueMoreMenu(moreBtn));
+
+  // 侧栏右缘拖拽调宽
+  const handle = document.getElementById('sidebar-resizer');
+  if (handle && !handle.dataset.bound) {
+    handle.dataset.bound = '1';
+    handle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = document.getElementById('sidebar')?.getBoundingClientRect().width || 272;
+      document.body.classList.add('is-resizing-sidebar');
+      const onMove = (ev) => {
+        const w = Math.max(220, Math.min(520, Math.round(startW + (ev.clientX - startX))));
+        document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
+        handle._lastW = w;
+      };
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        document.body.classList.remove('is-resizing-sidebar');
+        const w = handle._lastW || Math.round(startW);
+        state.config.sidebarWidth = w;
+        api('config/update', { partial: { sidebarWidth: w } }).catch(() => {});
+      };
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+    });
+  }
+}
+
+function goBackModelHistory() {
+  while (state.historyBack && state.historyBack.length) {
+    const p = state.historyBack.pop();
+    if (p && p !== state.activePath && state.items.has(p)) {
+      selectModel(p, false, { skipHistory: true }).catch(() => {});
+      return;
+    }
+  }
+  // 无历史栈时退回最近模型页签中的上一个
+  const recents = (state.recentPaths || []).filter(p => p !== state.activePath && state.items.has(p));
+  if (recents.length) selectModel(recents[0], false, { skipHistory: true }).catch(() => {});
+}
+
+function renderWorkspaceBar() {
+  const bar = document.getElementById('workspace-bar');
+  if (!bar) return;
+  const recents = (state.recentPaths || []).filter(p => state.items.has(p));
+  if (state.activePath && !recents.includes(state.activePath)) recents.unshift(state.activePath);
+  if (recents.length < 2) {
+    bar.hidden = true;
+    bar.innerHTML = '';
+    return;
+  }
+  bar.hidden = false;
+  const canBack = (state.historyBack || []).some(p => state.items.has(p)) || recents.length >= 2;
+  bar.innerHTML = `
+    <button type="button" class="ws-back-btn" id="ws-back-btn" title="返回上一个查看的模型 (Alt + ←)" ${canBack ? '' : 'disabled'}>← 返回</button>
+    <div class="ws-tabs">
+      ${recents.map(p => {
+        const it = state.items.get(p);
+        const nm = (it && it.info && it.info.name) || p.split(/[\\/]/).pop();
+        return `<button type="button" class="ws-tab ${p === state.activePath ? 'active' : ''}" data-wspath="${escapeAttr(p)}" title="${escapeAttr(p)}">
+          <span class="ws-tab-name">${escapeHtml(nm)}</span>
+          <span class="ws-tab-close" data-wsclose="${escapeAttr(p)}" title="从最近页签中隐藏（不移出队列）">×</span>
+        </button>`;
+      }).join('')}
+    </div>
+  `;
+  bar.querySelector('#ws-back-btn')?.addEventListener('click', () => goBackModelHistory());
+  bar.querySelectorAll('[data-wspath]').forEach(tab => {
+    tab.addEventListener('click', (e) => {
+      const closeEl = e.target.closest('[data-wsclose]');
+      if (closeEl) {
+        e.stopPropagation();
+        const cp = closeEl.getAttribute('data-wsclose');
+        state.recentPaths = (state.recentPaths || []).filter(p => p !== cp);
+        renderWorkspaceBar();
+        return;
+      }
+      const p = tab.getAttribute('data-wspath');
+      if (p && p !== state.activePath) selectModel(p, false).catch(() => {});
+    });
+  });
+}
+
+function renderStatusBar() {
+  const sb = document.getElementById('statusbar');
+  if (!sb || sb.hidden) return;
+  const it = activeItem();
+  let stateTxt = '未选中模型';
+  if (it) {
+    stateTxt = it.loading ? '正在读取文件头…' : (it.error ? '读取失败' : '本地已解析');
+  }
+  const rightParts = [];
+  if (it && it.info) {
+    const a = it.info.analysis || {};
+    if (a.base_family || it.info.family_label) rightParts.push(String(a.base_family || it.info.family_label));
+    const rk = a.rank || a.rank_from_meta;
+    if (rk) rightParts.push(`Rank ${rk}`);
+    const mk = it.info.meta_key_count || Object.keys(it.info.parsed_metadata || {}).length;
+    if (mk) rightParts.push(`内嵌字段 ${mk} 个`);
+  }
+  const restoredNote = state._restoredSummary ? `<span class="sb-item">${escapeHtml(state._restoredSummary)}</span><span class="sb-sep"></span>` : '';
+  sb.innerHTML = `
+    <div class="statusbar-left">
+      ${restoredNote}
+      <span class="sb-item"><span class="sb-dot ${it && !it.loading && !it.error ? 'ok' : ''}"></span>${escapeHtml(stateTxt)}</span>
+      <span class="sb-sep"></span>
+      <span class="sb-item">队列 ${state.order.length} 个模型</span>
+      ${it ? `<span class="sb-sep"></span><span class="sb-item" title="${escapeAttr(it.path)}">${escapeHtml(shortNameOf(it))}</span>` : ''}
+    </div>
+    <div class="statusbar-right">
+      ${rightParts.map(t => `<span class="sb-item">${escapeHtml(t)}</span>`).join('')}
+      ${rightParts.length ? '<span class="sb-sep"></span>' : ''}
+      <span class="sb-item" style="color:var(--text-tertiary);">Alt + ← 返回 · Ctrl + O 导入</span>
+    </div>
+  `;
+}
+
+function shortNameOf(it) {
+  const nm = (it.info && it.info.name) || String(it.path || '').split(/[\\/]/).pop();
+  return nm.length > 34 ? nm.slice(0, 33) + '…' : nm;
+}
+
+async function restoreSessionQueue() {
+  if (state.config.restoreQueueOnStartup === false) return;
+  let saved = null;
+  try {
+    saved = await api('queue/state/get');
+  } catch (e) {
+    saved = null;
+  }
+  let order = (saved && Array.isArray(saved.order)) ? saved.order : [];
+  let activePath = (saved && saved.active_path) || '';
+  if (Array.isArray(saved?.sources) && saved.sources.length) state.sources = saved.sources;
+
+  if (!order.length) {
+    try {
+      order = JSON.parse(localStorage.getItem('lens.lastQueueOrder') || '[]');
+      activePath = activePath || localStorage.getItem('lens.lastActivePath') || '';
+    } catch (e) { order = []; }
+  }
+  const cleanPaths = [];
+  for (const p of order) {
+    if (typeof p === 'string' && p && !cleanPaths.includes(p)) cleanPaths.push(p);
+  }
+
+  // 可选：启动时同步来源文件夹新增模型（只扫描顶层文件名）
+  if (state.config.autoSyncSourceFolders !== false && state.sources.length) {
+    try {
+      const scan = await api('sources/scan_new', {});
+      for (const p of (scan && scan.files) || []) {
+        if (typeof p === 'string' && p && !cleanPaths.includes(p)) cleanPaths.push(p);
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  if (!cleanPaths.length) {
+    renderStatusBar();
+    return;
+  }
+
+  // 先建立 shell 让队列立即可见
+  for (const p of cleanPaths) {
+    if (!state.items.has(p)) {
+      const shell = createItemShell(p);
+      shell._skipAutoOnline = true; // 恢复的项在会话内不自动算哈希、不自动联网（用户手动点击查询不受限）
+      state.items.set(p, shell);
+    }
+  }
+  state.order = cleanPaths.slice();
+  renderQueueList();
+
+  try {
+    const res = await api('queue/restore', { paths: cleanPaths });
+    const restoredPaths = [];
+    let missing = 0;
+    for (const it of (res && res.items) || []) {
+      const cur = state.items.get(it.path);
+      if (!cur) continue;
+      if (it.exists && it.info) {
+        applyFreshInfo(cur, it.info, { skipAutoOnline: true });
+        cur._skipAutoOnline = true;
+        restoredPaths.push(it.path);
+      } else {
+        missing++;
+        state.items.delete(it.path);
+      }
+    }
+    state.order = state.order.filter(p => state.items.has(p));
+    if (restoredPaths.length) {
+      state._restoredSummary = `已从本地缓存恢复 ${restoredPaths.length} 项`;
+      const target = restoredPaths.includes(activePath) ? activePath : restoredPaths[0];
+      await selectModel(target, true, { skipHistory: true });
+      state.recentPaths = [target];
+      renderWorkspaceBar();
+      scheduleQueuePersist();
+      if (missing > 0) toast(`已跳过 ${missing} 个磁盘上不存在的文件`, 'info', 2600);
+    } else {
+      renderQueueList();
+      renderStatusBar();
+    }
+  } catch (e) {
+    // 批量恢复接口异常时退回逐个只读解析（仍禁止自动哈希与联网）
+    runPool(state.order.slice().map(p => () => loadSingleInspect(p, { skipAutoOnline: true, silentToast: true })), 4)
+      .then(() => {
+        const first = state.order.includes(activePath) ? activePath : state.order[0];
+        if (first) selectModel(first, true, { skipHistory: true }).catch(() => {});
+      });
+  }
+  renderStatusBar();
+}
+
+function openQueueMoreMenu(anchorBtn) {
+  const items = [
+    { label: '检查来源文件夹新增模型', icon: 'folder-open', onClick: () => scanSourceNewModels(true) },
+    { label: '管理来源文件夹…', icon: 'folder', onClick: () => openSourcesManageModal() },
+    { separator: true },
+    { label: '清理已不存在的队列文件', icon: 'trash', onClick: () => cleanupMissingQueueItems() },
+    { label: '清空队列（不删除文件）', icon: 'x', danger: true, onClick: () => clearQueueConfirm() },
+  ];
+  openDropdownMenu(anchorBtn, items);
+}
+
+async function scanSourceNewModels(manual = false) {
+  try {
+    const scan = await api('sources/scan_new', {});
+    const files = (scan && scan.files) || [];
+    const fresh = files.filter(p => !state.items.has(p));
+    if (!fresh.length) {
+      if (manual) toast(state.sources.length ? '来源文件夹中没有新模型' : '尚未记录来源文件夹，可通过「导入文件夹」添加', 'info', 2400);
+      return;
+    }
+    await enqueueImportedPaths(fresh, false, false, { skipAutoOnline: true });
+    toast(`从来源文件夹补充了 ${fresh.length} 个新模型`, 'success', 2600);
+  } catch (e) {
+    if (manual) toast(`检查来源文件夹失败：${e.message}`, 'error');
+  }
+}
+
+async function openSourcesManageModal() {
+  try {
+    const st = await api('queue/state/get');
+    if (st && Array.isArray(st.sources)) state.sources = st.sources;
+  } catch (e) { /* ignore */ }
+  const renderList = (r) => {
+    const wrap = r.querySelector('#sources-list');
+    if (!wrap) return;
+    wrap.innerHTML = state.sources.length ? state.sources.map((s, i) => `
+      <div class="kv-row" style="padding:8px 0;">
+        <span class="kv-key mono small" style="word-break:break-all;max-width:82%;" title="${escapeAttr(s)}">${escapeHtml(s)}</span>
+        <button type="button" class="btn btn-ghost btn-sm" data-rm-src="${i}">移除</button>
+      </div>
+    `).join('') : '<div class="tiny tertiary" style="padding:10px 0;">尚未记录来源文件夹。通过「导入文件夹」导入模型时会自动记录。</div>';
+    wrap.querySelectorAll('[data-rm-src]').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.getAttribute('data-rm-src'));
+        state.sources.splice(idx, 1);
+        await api('sources/save', { sources: state.sources }).catch(() => {});
+        renderList(r);
+      });
+    });
+  };
+  openModal({
+    title: '来源文件夹管理',
+    bodyHTML: `
+      <div class="small muted mb-12">开启「启动时检查来源文件夹新增模型」后，应用只扫描以下文件夹顶层的 .safetensors / .gguf 文件（不递归子目录）。</div>
+      <div id="sources-list" style="max-height:280px;overflow:auto;"></div>
+    `,
+    footerHTML: `
+      <button class="btn btn-ghost" type="button" data-x="scan">立即检查新模型</button>
+      <div class="grow"></div>
+      <button class="btn btn-secondary" type="button" data-x="add">添加文件夹…</button>
+      <button class="btn btn-primary" type="button" data-x="ok">完成</button>
+    `,
+    onMount: (r, close) => {
+      renderList(r);
+      r.querySelector('[data-x="ok"]').addEventListener('click', () => close());
+      r.querySelector('[data-x="scan"]').addEventListener('click', () => scanSourceNewModels(true));
+      r.querySelector('[data-x="add"]').addEventListener('click', async () => {
+        try {
+          const d = await api('dialog', { kind: 'pick_folder', options: { directory: '' } });
+          const p = (d.paths && d.paths[0]) || '';
+          if (p && !state.sources.includes(p)) {
+            state.sources.push(p);
+            await api('sources/save', { sources: state.sources }).catch(() => {});
+            renderList(r);
+          }
+        } catch (e) { toast(e.message, 'error'); }
+      });
+    },
+  });
+}
+
+async function cleanupMissingQueueItems() {
+  if (!state.order.length) { toast('队列已经是空的', 'info', 1800); return; }
+  try {
+    const res = await api('queue/restore', { paths: state.order.slice() });
+    const missingSet = new Set((res.items || []).filter(x => !x.exists).map(x => x.path));
+    if (!missingSet.size) { toast('所有队列文件均存在于磁盘上', 'info', 2200); return; }
+    for (const p of missingSet) state.items.delete(p);
+    state.order = state.order.filter(p => !missingSet.has(p));
+    if (state.activePath && missingSet.has(state.activePath)) {
+      state.activePath = null;
+      const next = state.order[0];
+      if (next) await selectModel(next, true, { skipHistory: true });
+    }
+    renderQueueList();
+    renderTopbar();
+    renderActiveView();
+    renderWorkspaceBar();
+    renderStatusBar();
+    scheduleQueuePersist();
+    toast(`已清理 ${missingSet.size} 个失效路径`, 'success', 2400);
+  } catch (e) {
+    toast(`清理失败：${e.message}`, 'error');
+  }
+}
+
+async function clearQueueConfirm() {
+  if (!state.order.length) return;
+  const ok = await confirmDialog({
+    title: '清空队列？',
+    message: '只清空左侧队列列表与本地队列记录，不会删除任何磁盘文件，也不会清除模型自身的缓存信息。',
+    confirmText: '清空队列',
+    danger: true,
+  });
+  if (!ok) return;
+  state.items.clear();
+  state.order = [];
+  state.activePath = null;
+  state.recentPaths = [];
+  state.historyBack = [];
+  renderQueueList();
+  renderTopbar();
+  renderActiveView();
+  renderWorkspaceBar();
+  renderStatusBar();
+  scheduleQueuePersist();
+}
+
 function onConfigChanged(keys) {
+  applyUiPrefs();
   // 配置变更时刷新当前激活视图（确保黑名单、阈值、摘要字段等即时生效）
   if (state.activeTab !== 'meta' || keys.includes('*')) {
     renderActiveView();
@@ -1439,7 +2007,7 @@ const ctx = {
   openExternal,
   mergeTagsIntoPrompt,
   applyFreshInfo: (item, info) => {
-    applyFreshInfo(item, info);
+    applyFreshInfo(item, info, {});
     renderQueueList();
     renderTopbar();
   },

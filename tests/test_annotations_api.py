@@ -70,11 +70,11 @@ def test_annotation_persistence_via_api_and_zero_model_mutation(isolated_env):
     saved = json.loads(ann_file.read_text(encoding="utf-8"))
     assert len(saved["items"]) == 1
 
-    # 再次 inspect 与 training/get 保持标注并合并旁车配置
+    # 再次 inspect 保持标注；training/get 只读内嵌参数，不合并旁车配置文件
     again = dispatch_api("files/inspect", {"path": str(model_path)})
     assert again["category"] == "角色人物" and again["analysis"]["base_family"] == "Krea 2"
     tp = dispatch_api("training/get", {"path": str(model_path)})
-    assert tp["ok"] is True and tp["config_file_name"] == "custom_train_config.yaml"
+    assert tp["ok"] is True and tp["config_file"] == "" and tp["config_file_name"] == ""
 
     # 只改分类不清除家族
     part = dispatch_api("annotations/update", {"path": str(model_path), "category": "服装穿搭"})
