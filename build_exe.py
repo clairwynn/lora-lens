@@ -47,18 +47,18 @@ def main() -> int:
     version_file.write_text(
         """# UTF-8
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 0, 6, 0), prodvers=(1, 0, 6, 0), mask=0x3f,
+  ffi=FixedFileInfo(filevers=(1, 0, 7, 0), prodvers=(1, 0, 7, 0), mask=0x3f,
     flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([
       StringTable('080404B0', [
         StringStruct('CompanyName', 'LoRA Lens'),
         StringStruct('FileDescription', 'LoRA Lens'),
-        StringStruct('FileVersion', '1.0.6.0'),
+        StringStruct('FileVersion', '1.0.7.0'),
         StringStruct('InternalName', 'LoRALens'),
         StringStruct('OriginalFilename', 'LoRA Lens.exe'),
         StringStruct('ProductName', 'LoRA Lens'),
-        StringStruct('ProductVersion', '1.0.6.0')
+        StringStruct('ProductVersion', '1.0.7.0')
       ])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])

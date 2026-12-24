@@ -4,7 +4,7 @@ Windows 上的 LoRA / DoRA 本地元数据与权重分析工具。支持 `.safet
 
 ## 下载与运行
 
-在 Releases 下载 `LoRA-Lens-v1.0.6.exe` 直接运行。需要 Windows 10 / 11 和 WebView2 Runtime。
+在 Releases 下载 `LoRA-Lens-v1.0.7.exe` 直接运行。需要 Windows 10 / 11 和 WebView2 Runtime。
 
 也可以从源码运行（Python 3.11+）：
 

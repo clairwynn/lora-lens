@@ -141,15 +141,19 @@ def get_local_image_bytes(image_path: str, max_side: int = 0) -> tuple[bytes, st
         raise ValueError("不支持的图片格式")
     if not os.path.isfile(image_path):
         raise FileNotFoundError("图片不存在")
+    # 原图与动图 GIF 不写入内存 LRU：避免多张数 MB~数十 MB 原图常驻内存（数百 MB~GB 级）并挤掉高频缩略图；
+    # 浏览器端已通过 URL 上的图片 mtime 参数与 HTTP 缓存头缓存原图，本地读取开销极小。
+    cacheable = max_side > 0 and ext != ".gif"
     st = os.stat(image_path)
     cache_key = (os.path.normcase(image_path), st.st_mtime_ns, st.st_size, max_side)
-    if cache_key in _THUMB_CACHE:
+    if cacheable and cache_key in _THUMB_CACHE:
         _THUMB_CACHE.move_to_end(cache_key)
         return _THUMB_CACHE[cache_key]
 
     if max_side <= 0 or ext == ".gif":
         with open(image_path, "rb") as f:
             result = (f.read(), MIME_MAP[ext])
+        return result
     else:
         with Image.open(image_path) as im:
             im = ImageOps.exif_transpose(im)

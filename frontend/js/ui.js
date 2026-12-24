@@ -57,12 +57,20 @@ export function openModal({ title, bodyHTML, footerHTML = '', size = '', flushBo
   `;
 
   let closed = false;
+  const prevFocus = document.activeElement;
   function close(result) {
     if (closed) return;
     closed = true;
     const idx = openModals.indexOf(handle);
     if (idx !== -1) openModals.splice(idx, 1);
     document.removeEventListener('keydown', escHandler, true);
+    if (prevFocus && prevFocus !== document.body && typeof prevFocus.focus === 'function') {
+      setTimeout(() => {
+        if (prevFocus.isConnected) {
+          try { prevFocus.focus({ preventScroll: true }); } catch (e) { try { prevFocus.focus(); } catch (_) {} }
+        }
+      }, 0);
+    }
     const reduce = document.documentElement.classList.contains('reduce-motion') || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     if (backdrop.isConnected && !reduce) {
       backdrop.classList.add('is-closing');
@@ -80,8 +88,14 @@ export function openModal({ title, bodyHTML, footerHTML = '', size = '', flushBo
   openModals.push(handle);
 
   if (dismissible) {
+    // 起点与终点都在遮罩空白处才关闭，避免在面板内拖选文本/拖滑块到边缘松手时误关弹窗
+    let pressOnBackdrop = false;
     backdrop.addEventListener('mousedown', (e) => {
-      if (e.target === backdrop) close(undefined);
+      pressOnBackdrop = (e.target === backdrop);
+    });
+    backdrop.addEventListener('click', (e) => {
+      if (pressOnBackdrop && e.target === backdrop) close(undefined);
+      pressOnBackdrop = false;
     });
     const closeBtn = backdrop.querySelector('.modal-close-btn');
     if (closeBtn) closeBtn.addEventListener('click', () => close(undefined));
@@ -134,12 +148,22 @@ export function confirmDialog({ title = '确认操作', message = '', confirmTex
 
 export function alertDialog({ title = '提示', message = '', detailHTML = '', okText = '好' }) {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (handle) => {
+      if (settled) return;
+      settled = true;
+      handle.close();
+      resolve();
+    };
     const h = openModal({
       title,
       bodyHTML: `<div class="confirm-msg">${escapeHtml(message)}</div>${detailHTML || ''}`,
       footerHTML: `<button class="btn btn-primary" type="button" data-act="ok">${escapeHtml(okText)}</button>`,
+      onClose: () => {
+        if (!settled) { settled = true; resolve(); }
+      },
       onMount: (root, close) => {
-        root.querySelector('[data-act="ok"]').addEventListener('click', () => { close(); resolve(); });
+        root.querySelector('[data-act="ok"]').addEventListener('click', () => finish(h));
       },
     });
   });
@@ -148,17 +172,57 @@ export function alertDialog({ title = '提示', message = '', detailHTML = '', o
 export function showImageLightbox(src, caption = '') {
   const h = openModal({
     title: caption || '预览大图',
-    size: 'xl',
+    size: 'lightbox',
     flushBody: true,
     bodyHTML: `
-      <div class="lightbox-stage">
-        <img src="${escapeAttr(src)}" alt="${escapeAttr(caption || '预览大图')}" class="lightbox-img" onerror="this.closest('.lightbox-stage')?.classList.add('is-img-error')">
-        <div class="stage-error-box">${icon('image', 20)}<span>大图加载失败</span></div>
+      <div class="lightbox-stage is-img-loading">
+        <img src="${escapeAttr(src)}" alt="${escapeAttr(caption || '预览大图')}" class="lightbox-img">
+        <div class="lightbox-loading-box" aria-hidden="true">${icon('image', 18)}<span>正在加载大图…</span></div>
+        <div class="stage-error-box" aria-live="polite">
+          ${icon('image', 20)}
+          <span>大图加载失败</span>
+          <button type="button" class="btn btn-secondary btn-sm lightbox-retry-btn" data-act="retry">重试加载</button>
+        </div>
       </div>
     `,
-    footerHTML: `<span class="tiny muted grow">点击关闭或按 Esc 返回</span><button class="btn btn-secondary" type="button" data-act="close">关闭</button>`,
+    footerHTML: `<span class="tiny muted grow">点击图片或空白处关闭，也可按 Esc 返回</span><button class="btn btn-secondary" type="button" data-act="close">关闭</button>`,
     onMount: (root, close) => {
+      const stage = root.querySelector('.lightbox-stage');
+      const img = root.querySelector('.lightbox-img');
+      if (!stage || !img) return;
+
+      const markLoaded = () => {
+        if (!stage.isConnected) return;
+        stage.classList.remove('is-img-loading', 'is-img-error');
+        stage.classList.add('is-img-loaded');
+      };
+      const markError = () => {
+        if (!stage.isConnected) return;
+        stage.classList.remove('is-img-loading', 'is-img-loaded');
+        stage.classList.add('is-img-error');
+      };
+
+      img.addEventListener('load', markLoaded);
+      img.addEventListener('error', markError);
+      // 兼容浏览器缓存秒开或同步完成的情况
+      if (img.complete) {
+        if (img.naturalWidth > 0) markLoaded();
+        else markError();
+      }
+
+      root.querySelector('[data-act="retry"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!src) return;
+        stage.classList.remove('is-img-error', 'is-img-loaded');
+        stage.classList.add('is-img-loading');
+        const sep = src.includes('?') ? '&' : '?';
+        img.src = `${src}${sep}_lb_retry=${Date.now()}`;
+      });
       root.querySelector('[data-act="close"]').addEventListener('click', () => close());
+      stage.addEventListener('click', (e) => {
+        if (e.target.closest('[data-act="retry"]')) return;
+        close();
+      });
     },
   });
   return h;
