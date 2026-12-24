@@ -87,6 +87,7 @@ export function formatDescriptionRich(rawText) {
       closeList();
       continue;
     }
+    if (/^(none|null|nil)$/i.test(trimmed)) continue;
     if (/^[-=_]{3,}$/.test(trimmed)) {
       flushPara();
       closeList();
@@ -321,7 +322,8 @@ export function renderOverviewOnlineBlock(hostEl, item, ctx) {
 
   const descClean = card && isMeaningfulText(card.description) ? String(card.description).trim() : '';
   const descRich = descClean ? formatDescriptionRich(descClean) : '';
-  const descOpen = !!item._ovDescOpen;
+  // 默认全文展开；仅当用户手动点过「收起」时 item._ovDescOpen === false
+  const descOpen = item._ovDescOpen !== false;
   const descBlockHtml = descRich ? `
     <div class="ov-desc-block ${descOpen ? 'is-open' : ''}" id="ov-desc-block">
       <div class="ov-desc-head">
@@ -381,7 +383,8 @@ export function renderOverviewOnlineBlock(hostEl, item, ctx) {
   });
 
   hostEl.querySelector('#ov-desc-toggle')?.addEventListener('click', () => {
-    item._ovDescOpen = !item._ovDescOpen;
+    // 默认展开（undefined 视为 true），首次点击必须收起，不能因 !undefined 反而仍置 true
+    item._ovDescOpen = !(item._ovDescOpen !== false);
     const open = !!item._ovDescOpen;
     const block = hostEl.querySelector('#ov-desc-block');
     const body = hostEl.querySelector('#ov-desc-body');
