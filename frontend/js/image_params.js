@@ -1,7 +1,7 @@
 // PNG / WebP 图片生成参数与工作流解析弹窗
 
 import { icon } from './icons.js';
-import { escapeHtml, escapeAttr, toast, openModal, copyText } from './ui.js';
+import { escapeHtml, escapeAttr, toast, openModal, copyText, showImageLightbox } from './ui.js';
 import { api, localImageUrl, downloadTextFile } from './api.js';
 import { state } from './state.js';
 
@@ -24,12 +24,12 @@ export function openImageParamsModal(ctx, initialPaths = []) {
     title: 'PNG / WebP 生成参数与工作流解析',
     size: 'lg',
     bodyHTML: `
-      <div class="flex wrap gap-8 mb-12" style="justify-content:space-between;">
+      <div class="flex wrap justify-between gap-8 mb-12">
         <div class="flex gap-6">
-          <button class="btn btn-secondary btn-sm" type="button" id="ip-pick-btn">${icon('image', 14)}选择图片文件…</button>
+          <button class="btn btn-secondary btn-sm" type="button" id="ip-pick-btn">${icon('image', 15)}选择图片文件…</button>
           <button class="btn btn-outline btn-sm" type="button" id="ip-path-btn" title="直接粘贴本地图片完整路径">输入路径</button>
         </div>
-        <div class="flex gap-6" id="ip-nav-btns" style="display:none;align-items:center;">
+        <div class="flex items-center gap-6" id="ip-nav-btns" hidden>
           <button class="btn btn-ghost btn-sm" type="button" id="ip-prev">上一张</button>
           <span class="tiny muted" id="ip-idx-text"></span>
           <button class="btn btn-ghost btn-sm" type="button" id="ip-next">下一张</button>
@@ -58,7 +58,7 @@ export function openImageParamsModal(ctx, initialPaths = []) {
         openModal({
           title: '输入本地 PNG / WebP 图片路径',
           bodyHTML: `<input class="input mono" id="ip-manual-path" placeholder="D:\\images\\example.png">`,
-          footerHTML: `<button class="btn btn-ghost" type="button" id="ipc">取消</button><button class="btn btn-primary" type="button" id="ipo">解析</button>`,
+          footerHTML: `<button class="btn btn-secondary" type="button" id="ipc">取消</button><button class="btn btn-primary" type="button" id="ipo">解析</button>`,
           onMount: (r2, c2) => {
             r2.querySelector('#ipc').addEventListener('click', () => c2());
             r2.querySelector('#ipo').addEventListener('click', () => {
@@ -90,12 +90,12 @@ export function openImageParamsModal(ctx, initialPaths = []) {
     if (!content) return;
 
     if (!paths.length) {
-      if (navBtns) navBtns.style.display = 'none';
+      if (navBtns) navBtns.hidden = true;
       content.innerHTML = `
-        <div class="empty-state" style="padding:24px 10px;">
-          <img src="/assets/icon.png" style="width:64px;height:64px;border-radius:16px;margin-bottom:14px;opacity:0.9;" alt="">
+        <div class="empty-state ip-empty-box">
+          <img src="/assets/icon.png" class="ip-empty-icon" alt="LoRA Lens">
           <div class="bold">解析图片里的 AI 生成参数与工作流</div>
-          <div class="small muted mt-8" style="max-width:480px;line-height:1.65;">
+          <div class="small muted mt-8 ip-empty-desc">
             支持读取 <b>PNG</b> 内嵌的 WebUI（A1111 / Forge）参数和 <b>ComfyUI 工作流 JSON</b>，以及 <b>WebP</b> 图片的 EXIF / XMP 参数。<br>
             你可以点击上方「选择图片文件」，或者直接把 PNG / WebP 图片拖进透镜窗口！
           </div>
@@ -104,12 +104,12 @@ export function openImageParamsModal(ctx, initialPaths = []) {
       return;
     }
 
-    if (navBtns) navBtns.style.display = paths.length > 1 ? 'flex' : 'none';
+    if (navBtns) navBtns.hidden = paths.length <= 1;
     const idxText = document.getElementById('ip-idx-text');
     if (idxText) idxText.textContent = `${curIdx + 1} / ${paths.length}`;
 
     const target = paths[curIdx];
-    content.innerHTML = `<div class="flex gap-8 muted small" style="padding:24px 0;justify-content:center;"><span class="spinner"></span>正在读取图片参数…</div>`;
+    content.innerHTML = `<div class="flex items-center justify-center gap-8 muted small py-24"><span class="spinner"></span>正在读取图片参数…</div>`;
 
     try {
       let info = cache.get(target);
@@ -121,7 +121,7 @@ export function openImageParamsModal(ctx, initialPaths = []) {
       renderInfo(info);
     } catch (e) {
       content.innerHTML = `
-        <div class="banner-note banner-orange">${icon('alert-triangle', 16)}<div>读取图片参数失败：${escapeHtml(e.message)}<div class="tiny tertiary mono mt-8">${escapeHtml(target)}</div></div></div>
+        <div class="banner-note banner-orange">${icon('alert-triangle', 15)}<div>读取图片参数失败：${escapeHtml(e.message)}<div class="tiny tertiary mono mt-8">${escapeHtml(target)}</div></div></div>
       `;
     }
   }
@@ -159,20 +159,20 @@ export function openImageParamsModal(ctx, initialPaths = []) {
     const loras = info.loras || [];
 
     content.innerHTML = `
-      <div class="hero-grid" style="grid-template-columns:180px minmax(0,1fr);gap:20px;margin-bottom:16px;">
-        <div class="preview-frame" id="ip-preview-box" style="cursor:zoom-in;aspect-ratio:auto;max-height:230px;background:var(--bg-fill);">
-          <img src="${escapeAttr(localImageUrl(info.path, 360))}" alt="${escapeAttr(info.name)}" style="object-fit:contain;max-height:230px;">
+      <div class="ip-hero-grid">
+        <div class="preview-frame ip-preview-thumb" id="ip-preview-box" title="点击查看大图" role="button" tabindex="0">
+          <img src="${escapeAttr(localImageUrl(info.path, 360))}" alt="${escapeAttr(info.name)}" class="ip-preview-img" onerror="this.classList.add('is-broken')">
         </div>
-        <div>
-          <div class="flex wrap gap-8 mb-8">
+        <div class="min-w-0">
+          <div class="flex wrap items-center gap-8 mb-8">
             <span class="badge badge-blue">${escapeHtml(info.source_kind)}</span>
             ${info.width && info.height ? `<span class="badge badge-gray">${info.width} × ${info.height} px</span>` : ''}
             <span class="badge badge-gray">${fmtBytes(info.size_bytes)}</span>
           </div>
-          <div class="bold" style="word-break:break-all;">${escapeHtml(info.name)}</div>
-          <div class="tiny tertiary mono mt-8" style="word-break:break-all;">${escapeHtml(info.path)}</div>
+          <div class="bold break-all">${escapeHtml(info.name)}</div>
+          <div class="tiny tertiary mono mt-4 break-all">${escapeHtml(info.path)}</div>
           ${!info.has_params ? `
-            <div class="banner-note banner-orange mt-12" style="margin-bottom:0;">
+            <div class="banner-note banner-orange mt-12 mb-0">
               ${icon('info', 15)}<div>未检测到内嵌的生成参数。经过社交软件转发、截图或非原始保存的图片通常会抹掉 PNG/EXIF 元数据。</div>
             </div>
           ` : ''}
@@ -180,22 +180,22 @@ export function openImageParamsModal(ctx, initialPaths = []) {
       </div>
 
       ${loras.length ? `
-        <div class="card" style="padding:14px 16px;">
-          <div class="flex mb-8" style="justify-content:space-between;">
+        <div class="card ip-card-block">
+          <div class="flex justify-between items-center mb-8">
             <span class="small bold">图中使用的 LoRA（${loras.length} 个）</span>
-            <button class="btn btn-ghost btn-sm" type="button" id="ip-copy-loras">复制全部 &lt;lora:…&gt;</button>
+            <button class="btn btn-ghost btn-xs" type="button" id="ip-copy-loras">复制全部 &lt;lora:…&gt;</button>
           </div>
           <div class="flex wrap gap-8">
             ${loras.map(l => {
               const w = l.strength !== null && l.strength !== undefined && l.strength !== '' ? l.strength : '1.0';
-              return `<span class="tag-pill candidate" style="cursor:default;"><span class="mono">${escapeHtml(l.name)}</span>${l.hash ? `<span class="tag-meta">${escapeHtml(String(l.hash).slice(0,8))}</span>` : ''}<span class="badge badge-blue" style="font-size:10px;padding:0 6px;">×${escapeHtml(String(w))}</span></span>`;
+              return `<span class="tag-pill candidate is-static"><span class="mono">${escapeHtml(l.name)}</span>${l.hash ? `<span class="tag-meta">${escapeHtml(String(l.hash).slice(0,8))}</span>` : ''}<span class="badge badge-blue lo-ra-mult">×${escapeHtml(String(w))}</span></span>`;
             }).join('')}
           </div>
         </div>
       ` : ''}
 
       ${paramPairs.length ? `
-        <div class="card" style="padding:14px 16px;">
+        <div class="card ip-card-block">
           <div class="small bold mb-12">采样与模型参数</div>
           <div class="kv-grid">
             ${paramPairs.map(([k, v]) => `<div class="kv-row"><span class="kv-key">${escapeHtml(k)}</span><span class="kv-val">${escapeHtml(String(v))}</span></div>`).join('')}
@@ -204,25 +204,25 @@ export function openImageParamsModal(ctx, initialPaths = []) {
       ` : ''}
 
       ${info.positive ? `
-        <div class="card" style="padding:14px 16px;">
-          <div class="flex wrap mb-8" style="justify-content:space-between;gap:8px;">
+        <div class="card ip-card-block">
+          <div class="flex wrap items-center justify-between gap-8 mb-8">
             <span class="small bold">正向提示词 (Positive Prompt)</span>
             <div class="flex wrap gap-6">
-              <button class="btn btn-ghost btn-sm" type="button" id="ip-copy-pos-clean" title="去掉 &lt;lora:…&gt; 标签后复制">复制纯提示词</button>
-              <button class="btn btn-primary btn-sm" type="button" id="ip-copy-pos">复制原文</button>
+              <button class="btn btn-ghost btn-xs" type="button" id="ip-copy-pos-clean" title="去掉 &lt;lora:…&gt; 标签后复制">复制纯提示词</button>
+              <button class="btn btn-primary btn-xs" type="button" id="ip-copy-pos">复制原文</button>
             </div>
           </div>
-          <div class="code-block" style="max-height:220px;background:var(--bg-fill);white-space:pre-wrap;">${escapeHtml(info.positive)}</div>
+          <div class="code-block code-pre-box">${escapeHtml(info.positive)}</div>
         </div>
       ` : ''}
 
       ${info.negative ? `
-        <div class="card" style="padding:14px 16px;">
-          <div class="flex mb-8" style="justify-content:space-between;">
+        <div class="card ip-card-block">
+          <div class="flex justify-between items-center mb-8">
             <span class="small bold">反向提示词 (Negative Prompt)</span>
-            <button class="btn btn-outline btn-sm" type="button" id="ip-copy-neg">复制反向提示词</button>
+            <button class="btn btn-ghost btn-xs" type="button" id="ip-copy-neg">复制反向提示词</button>
           </div>
-          <div class="code-block" style="max-height:140px;background:var(--bg-fill);white-space:pre-wrap;">${escapeHtml(info.negative)}</div>
+          <div class="code-block code-pre-sm">${escapeHtml(info.negative)}</div>
         </div>
       ` : ''}
 
@@ -233,7 +233,7 @@ export function openImageParamsModal(ctx, initialPaths = []) {
             ${Object.entries(info.raw_fields).map(([k, v]) => `
               <div class="mb-12">
                 <div class="tiny bold mono muted mb-8">${escapeHtml(k)}</div>
-                <div class="code-block" style="max-height:220px;">${escapeHtml(v)}</div>
+                <div class="code-block code-pre-md">${escapeHtml(v)}</div>
               </div>
             `).join('')}
           </div>
@@ -242,12 +242,7 @@ export function openImageParamsModal(ctx, initialPaths = []) {
     `;
 
     content.querySelector('#ip-preview-box')?.addEventListener('click', () => {
-      openModal({
-        title: info.name,
-        size: 'xl',
-        flushBody: true,
-        bodyHTML: `<div style="background:#111;display:flex;align-items:center;justify-content:center;padding:14px;"><img src="${escapeAttr(localImageUrl(info.path, 0))}" style="max-width:100%;max-height:76vh;object-fit:contain;border-radius:8px;"></div>`,
-      });
+      showImageLightbox(localImageUrl(info.path, 0), info.name);
     });
 
     content.querySelector('#ip-copy-pos')?.addEventListener('click', () => copyText(info.positive, false, '正向提示词'));

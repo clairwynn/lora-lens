@@ -33,6 +33,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "restoreQueueOnStartup": True,
     "autoSyncSourceFolders": False,
     "uiDensity": "comfortable",
+    "reduceMotion": False,          # 减少动态效果（开启后关闭非必要过渡与位移）
     "sidebarWidth": 296,
     "showStatusBar": True,
     "showUndefined": False,
@@ -147,6 +148,7 @@ def save_config(cfg: dict[str, Any]) -> dict[str, Any]:
         merged["autoSyncSourceFolders"] = bool(merged.get("autoSyncSourceFolders", False))
         if merged.get("uiDensity") not in ("comfortable", "compact"):
             merged["uiDensity"] = "comfortable"
+        merged["reduceMotion"] = bool(merged.get("reduceMotion", False))
         try:
             merged["sidebarWidth"] = max(220, min(520, int(merged.get("sidebarWidth", 296))))
         except Exception:

@@ -123,31 +123,31 @@ export function baseHashQuickBtnHtml(item, idAttr) {
     ? `按训练底模哈希 ${cand.hash.slice(0, 12)}… 反查 Checkpoint 全名（点击才联网，优先读本地缓存）`
     : cand.reason;
   if (idAttr === 'btn-ov-quick-base-lookup' && !cand.ok) return '';
-  return `<button type="button" class="btn btn-ghost btn-sm tb-quick-lookup-btn" id="${escapeAttr(idAttr)}" ${cand.ok ? '' : 'disabled'} style="font-size:11px;padding:0 9px;height:22px;border-radius:999px;border:1px solid var(--border-hairline);background:var(--bg-card);color:var(--text-secondary);" title="${escapeAttr(tip)}">${icon('search', 11)}反查底模名称</button>`;
+  return `<button type="button" class="btn btn-ghost btn-xs tb-quick-lookup-btn" id="${escapeAttr(idAttr)}" ${cand.ok ? '' : 'disabled'} title="${escapeAttr(tip)}">${icon('search', 13)}反查底模名称</button>`;
 }
 
 export function baseHashInlineResultHtml(item) {
   const st = item && item._lastBaseHashLookup;
   if (!st) return '';
   if (st.loading) {
-    return `<div class="tb-hash-result tb-inline-result" style="margin-top:6px;padding:5px 9px;"><span class="flex gap-6 tiny muted" style="align-items:center;"><span class="spinner" style="width:11px;height:11px;"></span>正在按底模哈希 ${escapeHtml((st.hash || '').slice(0, 12))}… 反查 Checkpoint（本地缓存秒回 / 联网竞速）…</span></div>`;
+    return `<div class="tb-hash-result tb-inline-result"><span class="flex items-center gap-6 tiny muted"><span class="spinner spinner-xs"></span>正在按底模哈希 ${escapeHtml((st.hash || '').slice(0, 12))}… 反查 Checkpoint…</span></div>`;
   }
   if (st.found && st.entry) {
     const e = st.entry;
-    return `<div class="tb-hash-result tb-inline-result" style="margin-top:6px;padding:6px 10px;">
-      <div class="flex wrap" style="justify-content:space-between;align-items:center;gap:6px;">
-        <span class="tiny" style="color:var(--text-primary);">底模反查：<b>${escapeHtml(e.model_name || '')}</b>${e.version_name ? ` · ${escapeHtml(e.version_name)}` : ''}${e.base_model ? `（${escapeHtml(e.base_model)}）` : ''} <span class="tertiary">${st.from_cache ? '· 本地缓存' : ''}</span></span>
+    return `<div class="tb-hash-result tb-inline-result">
+      <div class="flex wrap items-center justify-between gap-6">
+        <span class="tiny tb-result-text">底模反查：<b>${escapeHtml(e.model_name || '')}</b>${e.version_name ? ` · ${escapeHtml(e.version_name)}` : ''}${e.base_model ? `（${escapeHtml(e.base_model)}）` : ''} <span class="tertiary">${st.from_cache ? '· 本地缓存' : ''}</span></span>
         <span class="flex gap-4">
-          ${e.web_url ? `<button type="button" class="btn btn-ghost btn-sm" data-tb-open-url="${escapeAttr(e.web_url)}" style="font-size:10.5px;padding:1px 6px;">CivitAI 页面</button>` : ''}
-          <button type="button" class="btn btn-ghost btn-sm" data-tb-open-modal="1" style="font-size:10.5px;padding:1px 6px;">详情</button>
+          ${e.web_url ? `<button type="button" class="btn btn-ghost btn-xs" data-tb-open-url="${escapeAttr(e.web_url)}">CivitAI 页面</button>` : ''}
+          <button type="button" class="btn btn-ghost btn-xs" data-tb-open-modal="1">详情</button>
         </span>
       </div>
     </div>`;
   }
-  return `<div class="tb-hash-result tb-inline-result" style="margin-top:6px;padding:5px 10px;">
-    <div class="flex wrap tiny" style="justify-content:space-between;align-items:center;gap:6px;color:var(--text-secondary);">
+  return `<div class="tb-hash-result tb-inline-result">
+    <div class="flex wrap items-center justify-between gap-6 tiny tb-result-err">
       <span>${st.network_error ? '网络异常' : (st.same_as_lora ? '哈希校验未通过' : '未收录于 CivitAI（可能为本地自融/私有底模）')}：${escapeHtml(st.message || st.error || '未找到对应底模')}</span>
-      <button type="button" class="btn btn-ghost btn-sm" data-tb-retry-lookup="1" style="font-size:10.5px;padding:1px 6px;">重试</button>
+      <button type="button" class="btn btn-ghost btn-xs" data-tb-retry-lookup="1">重试</button>
     </div>
   </div>`;
 }
@@ -260,7 +260,6 @@ export function openFamilyModal(item, ctx) {
   const a = item.info.analysis || {};
   const curFam = a.base_family || '未知架构';
   const { familyPresets } = getOptionLists(ctx.state || { annotationOptions: null });
-  let pendingVal = a.base_manual_override ? curFam : '';
   let kbIdx = -1;
   let visibleItems = [];
 
@@ -268,16 +267,16 @@ export function openFamilyModal(item, ctx) {
     title: '底模家族 · 识别依据与手动指定',
     size: 'lg',
     bodyHTML: `
-      <div class="flex wrap gap-8 mb-12" style="align-items:center;">
+      <div class="flex wrap items-center gap-8 mb-12">
         <span class="small muted">当前识别：</span>
-        <span class="badge ${familyBadgeClass(curFam)}" style="font-size:12.5px;">${escapeHtml(curFam)}</span>
+        <span class="badge ${familyBadgeClass(curFam)}">${escapeHtml(curFam)}</span>
         ${a.display_subnote ? `<span class="fam-sub">${escapeHtml(a.display_subnote)}</span>` : ''}
-        ${a.arch_family ? `<span class="tiny tertiary">（内部结构族：${escapeHtml(a.arch_family)}）</span>` : ''}
+        ${a.arch_family ? `<span class="tiny tertiary">内部结构族：${escapeHtml(a.arch_family)}</span>` : ''}
         <span class="tiny tertiary">${a.base_manual_override ? '（手动指定）' : ({ stated: '容器/在线资料明确标明', high: '高置信识别', medium: '中等置信推断', low: '低置信参考' }[a.base_confidence] || '')}</span>
       </div>
 
-      <details class="fold-card" ${a.base_manual_override || a.base_family === '未知架构' ? 'open' : ''} style="margin-bottom:14px;">
-        <summary><span>查看结构识别与网络类型推断依据</span><span class="tiny tertiary">${icon('chevron-down', 14)}</span></summary>
+      <details class="fold-card mb-12" ${a.base_manual_override || a.base_family === '未知架构' ? 'open' : ''}>
+        <summary><span>查看结构识别与网络类型推断依据</span><span class="tiny tertiary">${icon('chevron-down', 13)}</span></summary>
         <div class="fold-content">
           <div class="tiny bold muted mb-8">底模家族依据：</div>
           ${(a.base_evidence || []).length ? `<ul class="evidence-list mb-12">${a.base_evidence.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul>` : '<div class="tiny muted mb-12">暂无底模家族依据</div>'}
@@ -285,18 +284,17 @@ export function openFamilyModal(item, ctx) {
         </div>
       </details>
 
-      <div class="pref-label mb-8" style="font-weight:500;font-size:13px;">手动指定底模标签（CivitAI 官方标签原名，修改后本地记忆，优先级最高）</div>
+      <div class="pref-label mb-4">手动指定底模标签</div>
+      <div class="pref-desc mb-8">选择下方官方标签或自定义输入（本地记忆，优先级最高）。输入关键词可实时筛选候选。</div>
       <div class="fam-picker-search">
-        <div class="search-box">
+        <div class="search-box fam-single-search">
           <span class="search-icon">${icon('search', 13)}</span>
-          <input type="text" id="fam-pick-search" class="input input-sm" placeholder="搜索家族标签（如 Anima、Klein、ZImage、Qwen…），↑↓ 选择、Enter 确认" autocomplete="off">
+          <input type="text" id="fam-custom-input" class="input input-sm mono" placeholder="输入或选择底模家族标签（如 Anima、Klein、ZImage）" value="${escapeAttr(a.base_manual_override ? curFam : '')}" autocomplete="off">
         </div>
       </div>
-      <div class="fam-pick-groups" id="fam-pick-groups" role="listbox"></div>
-      <div class="flex gap-8 mt-12" style="margin-top:12px;">
-        <input type="text" id="fam-custom-input" class="input input-sm grow" placeholder="上方选中项或自定义官方标签 / 其他名称（支持直接输入）" value="${escapeAttr(pendingVal)}">
-      </div>
-      <div class="tiny tertiary mt-8" style="margin-top:8px;">提示：Anima 显示 28/40/52 层小灰字用于区分扩展块布局；Pony V7 属 AuraFlow 而非 SDXL；识别不准时可恢复自动识别。</div>
+      <div class="fam-save-preview" id="fam-save-preview"></div>
+      <div class="fam-pick-groups" id="fam-pick-groups" role="listbox" aria-label="底模家族候选列表"></div>
+      <div class="tiny tertiary mt-8">提示：Anima 显示 28/40/52 层小字用于区分扩展块布局；Pony V7 属 AuraFlow 而非 SDXL；↑↓ 移动选择，Enter 保存当前输入值，双击预设直接保存。</div>
     `,
     footerHTML: `
       ${a.base_manual_override ? '<button class="btn btn-ghost btn-sm" type="button" id="fam-btn-reset">恢复自动识别</button>' : ''}
@@ -306,16 +304,29 @@ export function openFamilyModal(item, ctx) {
     `,
     onMount: (root, close) => {
       const inp = root.querySelector('#fam-custom-input');
-      const sInp = root.querySelector('#fam-pick-search');
       const box = root.querySelector('#fam-pick-groups');
+      const preview = root.querySelector('#fam-save-preview');
+
+      function updatePreview() {
+        const v = (inp.value || '').trim();
+        preview.innerHTML = v
+          ? `<span class="tiny tertiary">将保存为：</span><span class="fam-preview-val mono">${escapeHtml(v)}</span>`
+          : `<span class="tiny tertiary">未选择标签，可在下方选择预设或直接输入官方家族名称</span>`;
+      }
 
       function renderPicker() {
-        const q = (sInp.value || '').trim().toLowerCase();
+        const q = (inp.value || '').trim().toLowerCase();
+        const curVal = (inp.value || '').trim();
         const filtered = familyPresets.filter(p => !q || String(p.value).toLowerCase().includes(q) || String(p.arch || '').toLowerCase().includes(q));
         visibleItems = filtered;
-        kbIdx = filtered.findIndex(p => p.value === inp.value.trim());
+        updatePreview();
+        if (kbIdx >= filtered.length) kbIdx = filtered.length - 1;
+        if (kbIdx < 0 && filtered.length) {
+          const exactIdx = filtered.findIndex(p => p.value === curVal);
+          kbIdx = exactIdx >= 0 ? exactIdx : -1;
+        }
         if (!filtered.length) {
-          box.innerHTML = `<div class="tiny tertiary" style="padding:18px;text-align:center;">未找到匹配预设，可直接在下方输入自定义标签后保存</div>`;
+          box.innerHTML = `<div class="empty-inline">没有匹配的分类，可直接按上方输入值保存</div>`;
           return;
         }
         const groups = [];
@@ -328,7 +339,7 @@ export function openFamilyModal(item, ctx) {
         box.innerHTML = groups.map(g => `
           <div class="fam-group-header">${escapeHtml(g.name)}</div>
           ${g.arr.map(({ p, idx }) => {
-            const sel = p.value === inp.value.trim();
+            const sel = p.value === curVal;
             return `<button type="button" class="fam-pick-row ${sel ? 'selected' : ''} ${idx === kbIdx ? 'keyboard-focus' : ''}" data-fidx="${idx}" role="option" aria-selected="${sel}">
               <span>${escapeHtml(p.value)}</span>
               <span class="fam-pick-right">${sel ? icon('check', 13) : ''}${p.arch ? `<span>${escapeHtml(p.arch)}</span>` : ''}</span>
@@ -340,9 +351,12 @@ export function openFamilyModal(item, ctx) {
           btn.addEventListener('click', () => {
             const p = visibleItems[parseInt(btn.getAttribute('data-fidx'), 10)];
             if (!p) return;
-            pendingVal = p.value;
             inp.value = p.value;
+            kbIdx = visibleItems.indexOf(p);
             renderPicker();
+            kbIdx = visibleItems.findIndex(x => x.value === p.value);
+            box.querySelectorAll('.fam-pick-row.keyboard-focus').forEach(r => r.classList.remove('keyboard-focus'));
+            box.querySelector(`[data-fidx="${kbIdx}"]`)?.classList.add('keyboard-focus');
           });
           btn.addEventListener('dblclick', async () => {
             const p = visibleItems[parseInt(btn.getAttribute('data-fidx'), 10)];
@@ -353,43 +367,30 @@ export function openFamilyModal(item, ctx) {
         });
       }
 
-      sInp.addEventListener('input', renderPicker);
-      sInp.addEventListener('keydown', async (e) => {
-        if (!visibleItems.length) return;
+      inp.addEventListener('input', () => {
+        kbIdx = -1;
+        renderPicker();
+      });
+      inp.addEventListener('keydown', async (e) => {
         if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          if (!visibleItems.length) return;
           e.preventDefault();
           kbIdx = e.key === 'ArrowDown'
             ? (kbIdx < 0 ? 0 : (kbIdx + 1) % visibleItems.length)
             : (kbIdx < 0 ? visibleItems.length - 1 : (kbIdx - 1 + visibleItems.length) % visibleItems.length);
           inp.value = visibleItems[kbIdx].value;
           renderPicker();
-          // renderPicker 重置了 kbIdx 为匹配选中项，保持一致
-          const curVal = inp.value.trim();
-          kbIdx = visibleItems.findIndex(p => p.value === curVal);
-          box.querySelectorAll('.fam-pick-row').forEach(r => r.classList.remove('keyboard-focus'));
-          box.querySelector(`[data-fidx="${kbIdx}"]`)?.classList.add('keyboard-focus');
           box.querySelector(`[data-fidx="${kbIdx}"]`)?.scrollIntoView({ block: 'nearest' });
         } else if (e.key === 'Enter') {
-          e.preventDefault();
-          const val = inp.value.trim() || (visibleItems[kbIdx] && visibleItems[kbIdx].value);
-          if (!val) return;
-          await saveAnn(item, ctx, { base_family: val }, `底模家族已指定为「${val}」`);
-          close();
-        }
-      });
-      inp.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
           e.preventDefault();
           root.querySelector('#fam-btn-save')?.click();
         }
       });
-      inp.addEventListener('input', () => {
-        pendingVal = inp.value;
-        renderPicker();
-      });
 
       renderPicker();
-      setTimeout(() => sInp.focus(), 40);
+      setTimeout(() => {
+        try { inp.focus({ preventScroll: true }); } catch (_) { inp.focus(); }
+      }, 40);
 
       root.querySelector('#fam-btn-cancel')?.addEventListener('click', () => close());
       root.querySelector('#fam-btn-reset')?.addEventListener('click', async () => {
@@ -420,36 +421,35 @@ export function openTrainBaseModal(item, ctx) {
     title: '训练基底（特调模型）',
     size: 'lg',
     bodyHTML: `
-      <div class="small muted mb-12" style="line-height:1.6;">
-        当前训练基底：<b style="color:var(--text-primary);">${tb ? escapeHtml(tb) : '未识别（可手动指定）'}</b>
-        ${tbi.is_special ? `<span class="badge badge-lavender" style="margin-left:6px;">特调底座</span>` : (tb ? `<span class="badge badge-gray" style="margin-left:6px;">官方原始底座</span>` : '')}
-        ${tbi.source_label ? `<div class="tiny tertiary mt-4" style="margin-top:4px;">判定来源：${escapeHtml(tbi.source_label)}${tbi.based_on ? ` · 底层架构：${escapeHtml(tbi.based_on)}` : ''}</div>` : ''}
+      <div class="small muted mb-12 lh-relaxed">
+        当前训练基底：<b class="text-primary">${tb ? escapeHtml(tb) : '未识别（可手动指定）'}</b>
+        ${tbi.is_special ? `<span class="badge badge-lavender ml-6">特调底座</span>` : (tb ? `<span class="badge badge-gray ml-6">官方原始底座</span>` : '')}
+        ${tbi.source_label ? `<div class="tiny tertiary mt-4">判定来源：${escapeHtml(tbi.source_label)}${tbi.based_on ? ` · 底层架构：${escapeHtml(tbi.based_on)}` : ''}</div>` : ''}
       </div>
 
       ${(tbi.evidence && tbi.evidence.length) ? `
-        <details class="fold-card mb-12" style="margin-bottom:12px;">
-          <summary><span>查看训练基底判定依据</span><span class="tiny tertiary">${icon('chevron-down', 14)}</span></summary>
+        <details class="fold-card mb-12">
+          <summary><span>查看训练基底判定依据</span><span class="tiny tertiary">${icon('chevron-down', 13)}</span></summary>
           <div class="fold-content"><ul class="evidence-list">${tbi.evidence.map(e => `<li>${escapeHtml(e)}</li>`).join('')}</ul></div>
         </details>
       ` : ''}
 
-      <div class="card" style="background:var(--bg-fill);box-shadow:none;border:1px solid var(--border-hairline);padding:12px 14px;margin-bottom:14px;">
-        <div class="flex wrap" style="justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;">
-          <div class="bold" style="font-size:12.5px;">底模哈希反查特调全名（Checkpoint 哈希 → CivitAI 底模）</div>
-          <span class="tiny tertiary">独立缓存 base_hash_cache.json，不污染 LoRA 卡片</span>
+      <div class="inset-panel tb-hash-panel">
+        <div class="flex wrap items-center justify-between gap-8 mb-8">
+          <div class="bold small">底模哈希反查特调全名</div>
+          <span class="tiny tertiary">Checkpoint 哈希反查，不污染 LoRA 卡片</span>
         </div>
-        <div class="flex gap-6" style="align-items:center;">
-          <input type="text" id="tb-hash-input" class="input input-sm mono grow" placeholder="粘贴训练底模的 64 位 SHA-256（默认已填入元数据 sshs_model_hash）" value="${escapeAttr(initHash)}" spellcheck="false">
-          <button class="btn btn-secondary btn-sm" type="button" id="btn-tb-lookup">${icon('search', 13)}反查底模</button>
+        <div class="flex items-center gap-6">
+          <input type="text" id="tb-hash-input" class="input input-sm mono grow" placeholder="粘贴 64 位底模 SHA-256 哈希" value="${escapeAttr(initHash)}" spellcheck="false">
+          <button class="btn btn-secondary btn-xs flex-none" type="button" id="btn-tb-lookup">${icon('search', 13)}反查底模</button>
         </div>
-        <div id="tb-hash-result" class="tiny muted" style="margin-top:8px;">${initHash ? `已预填内嵌底模哈希（${escapeHtml(initHash.slice(0, 12))}…），点击「反查底模」查询对应 Checkpoint 全名。` : '若内嵌元数据未记录 sshs_model_hash，可手动粘贴底模 Checkpoint 的 SHA-256 查询。'}</div>
+        <div id="tb-hash-result" class="tb-hash-result tiny muted mt-8">${initHash ? `已预填内嵌底模哈希（${escapeHtml(initHash.slice(0, 12))}…），点击「反查底模」查询对应 Checkpoint 全名。` : '若内嵌元数据未记录底模哈希，可手动粘贴底模 Checkpoint 的 SHA-256 查询。'}</div>
       </div>
 
-      <div class="pref-label mb-8" style="font-weight:500;font-size:13px;">手动指定训练基底名称（本地记忆，不改模型文件）</div>
-      <div class="flex gap-8">
-        <input type="text" id="tb-custom-input" class="input input-sm grow" placeholder="例如：NoobAI-XL v1.1 / WAI-illustrious-SDXL v14 / Pony Diffusion V6 XL" value="${escapeAttr(tbi.is_manual ? tb : '')}">
-      </div>
-      <div class="tiny tertiary mt-8" style="margin-top:8px;">提示：训练基底（如 WAI / NoobAI 特调 Checkpoint）与底模架构家族（如 Illustrious / SDXL / Anima）是两个独立维度。</div>
+      <div class="pref-label mb-4">手动指定训练基底名称</div>
+      <div class="pref-desc mb-8">填写特调 Checkpoint 完整名称，例如 NoobAI-XL v1.1 / WAI-illustrious-SDXL v14（本地保存，不改模型文件）。</div>
+      <input type="text" id="tb-custom-input" class="input input-sm" placeholder="输入训练基底名称，例如 NoobAI-XL v1.1" value="${escapeAttr(tbi.is_manual ? tb : '')}">
+      <div class="tiny tertiary mt-8">提示：训练基底（特调 Checkpoint）与底模架构家族（Illustrious / SDXL / Anima）是两个独立维度。</div>
     `,
     footerHTML: `
       ${(a.train_base_info && a.train_base_info.is_manual) ? '<button class="btn btn-ghost btn-sm" type="button" id="tb-btn-reset">恢复自动识别</button>' : ''}
@@ -465,10 +465,11 @@ export function openTrainBaseModal(item, ctx) {
       async function runLookup(force) {
         const h = hashInp.value.trim().replace(/^sha256:/i, '').trim();
         if (!/^[0-9a-fA-F]{64}$/.test(h)) {
-          toast('请输入 64 位十六进制 SHA-256 哈希（可用右侧复制哈希核对位数）', 'warn', 3200);
+          toast('请输入 64 位十六进制 SHA-256 哈希', 'warn', 3200);
           return;
         }
-        resBox.innerHTML = `<span class="flex gap-6 small muted" style="align-items:center;"><span class="spinner"></span>正在 CivitAI 反查底模 Checkpoint（官方优先、镜像竞速）…</span>`;
+        resBox.className = 'tb-hash-result tiny muted mt-8';
+        resBox.innerHTML = `<span class="flex items-center gap-6 small muted"><span class="spinner spinner-sm"></span>正在反查底模 Checkpoint…</span>`;
         try {
           const r = await api('base/lookup-hash', { path: item.path, hash: h, force: !!force });
           if (item.info && item.info.analysis) {
@@ -480,17 +481,17 @@ export function openTrainBaseModal(item, ctx) {
           if (r.found && r.entry) {
             const e = r.entry;
             lastLookupFullLabel = e.full_label || e.model_name || '';
-            resBox.className = 'tb-hash-result';
+            resBox.className = 'tb-hash-result tb-hash-result-box';
             resBox.innerHTML = `
-              <div class="flex wrap" style="justify-content:space-between;align-items:center;gap:8px;">
-                <div>
-                  <div class="bold" style="font-size:13px;color:var(--text-primary);">${escapeHtml(e.model_name || '')}</div>
-                  <div class="small muted" style="margin-top:2px;">版本：${escapeHtml(e.version_name || '—')}${e.base_model ? ` · 标签：${escapeHtml(e.base_model)}` : ''}</div>
-                  <div class="tiny tertiary" style="margin-top:2px;">${r.from_cache ? '来自本地缓存（秒回）' : '在线查询成功'}${r.train_base ? ` · 当前训练基底已联动：${escapeHtml(r.train_base)}` : ''}</div>
+              <div class="flex wrap items-center justify-between gap-8">
+                <div class="min-w-0">
+                  <div class="bold small text-primary">${escapeHtml(e.model_name || '')}</div>
+                  <div class="tiny muted mt-4">版本：${escapeHtml(e.version_name || '—')}${e.base_model ? ` · 标签：${escapeHtml(e.base_model)}` : ''}</div>
+                  <div class="tiny tertiary mt-4">${r.from_cache ? '来自本地缓存（秒回）' : '在线查询成功'}${r.train_base ? ` · 当前训练基底已联动：${escapeHtml(r.train_base)}` : ''}</div>
                 </div>
-                <div class="flex gap-6">
-                  ${e.web_url ? `<button class="btn btn-ghost btn-sm" type="button" id="btn-tb-open-url">${icon('external-link', 13)}页面</button>` : ''}
-                  <button class="btn btn-primary btn-sm" type="button" id="btn-tb-adopt">${icon('check', 13)}采用为训练基底</button>
+                <div class="flex items-center gap-6 flex-none">
+                  ${e.web_url ? `<button class="btn btn-ghost btn-xs" type="button" id="btn-tb-open-url">${icon('external-link', 13)}页面</button>` : ''}
+                  <button class="btn btn-primary btn-xs" type="button" id="btn-tb-adopt">${icon('check', 13)}采用为训练基底</button>
                 </div>
               </div>
             `;
@@ -504,22 +505,22 @@ export function openTrainBaseModal(item, ctx) {
               close();
             });
           } else if (r.same_as_lora) {
-            resBox.className = 'tb-hash-result';
-            resBox.innerHTML = `<span style="color:var(--orange-text);">${escapeHtml(r.message || r.error || '该哈希是 LoRA 模型自身的哈希，不是训练底模哈希，请换用底模 Checkpoint 的哈希。')}</span>`;
+            resBox.className = 'tb-hash-result tb-hash-result-box';
+            resBox.innerHTML = `<span class="text-warn">${escapeHtml(r.message || r.error || '该哈希是 LoRA 模型自身的哈希，不是训练底模哈希。')}</span>`;
           } else if (r.network_error) {
-            resBox.className = 'tb-hash-result';
-            resBox.innerHTML = `<div style="color:var(--orange-text);">网络查询未成功：${escapeHtml(r.error || '网络异常')}（未写入负缓存，可稍后重试）</div>
-              <div class="mt-8" style="margin-top:6px;"><button class="btn btn-ghost btn-sm" type="button" id="btn-tb-retry">重试 / 强制刷新</button></div>`;
+            resBox.className = 'tb-hash-result tb-hash-result-box';
+            resBox.innerHTML = `<div class="text-warn">网络查询未成功：${escapeHtml(r.error || '网络异常')}（未写入负缓存，可稍后重试）</div>
+              <div class="mt-8"><button class="btn btn-ghost btn-xs" type="button" id="btn-tb-retry">重试 / 强制刷新</button></div>`;
             resBox.querySelector('#btn-tb-retry')?.addEventListener('click', () => runLookup(true));
           } else {
-            resBox.className = 'tb-hash-result';
+            resBox.className = 'tb-hash-result tb-hash-result-box';
             resBox.innerHTML = `<div>未在 CivitAI 找到该哈希对应的公开 Checkpoint（${escapeHtml(r.error || r.status || 'not_found')}）${r.from_cache ? '（缓存结果）' : ''}。可在下方手动填写特调名称。</div>
-              <div class="mt-8" style="margin-top:6px;"><button class="btn btn-ghost btn-sm" type="button" id="btn-tb-force">强制联网重查</button></div>`;
+              <div class="mt-8"><button class="btn btn-ghost btn-xs" type="button" id="btn-tb-force">强制联网重查</button></div>`;
             resBox.querySelector('#btn-tb-force')?.addEventListener('click', () => runLookup(true));
           }
         } catch (err) {
-          resBox.className = 'tb-hash-result';
-          resBox.innerHTML = `<span style="color:var(--red);">查询失败：${escapeHtml(err.message)}</span>`;
+          resBox.className = 'tb-hash-result tb-hash-result-box';
+          resBox.innerHTML = `<span class="text-danger">查询失败：${escapeHtml(err.message)}</span>`;
         }
       }
 

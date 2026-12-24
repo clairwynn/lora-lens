@@ -84,7 +84,7 @@ export function openBatchModal(ctx) {
   let batchAction = 'strip_paths';
 
   const bodyHTML = `
-    <div class="card" style="margin-bottom:16px;">
+    <div class="card mb-16">
       <div class="card-header">
         <h3 class="card-title">${icon('filter', 15)} 作用范围</h3>
       </div>
@@ -95,7 +95,7 @@ export function openBatchModal(ctx) {
       <div class="tiny tertiary mt-8" id="scope-st-warn"></div>
     </div>
 
-    <div class="card" style="margin-bottom:14px;">
+    <div class="card mb-12">
       <div class="card-header">
         <h3 class="card-title">${icon('file-text', 15)} 汇总清单导出（只读，不修改模型）</h3>
         <div class="card-actions">
@@ -107,7 +107,7 @@ export function openBatchModal(ctx) {
         </div>
       </div>
 
-      <div class="flex mb-8" style="justify-content:space-between;">
+      <div class="flex justify-between items-center mb-8">
         <span class="tiny muted">勾选需要导出的列（CSV 使用 UTF-8 BOM 编码，Excel 打开中文不乱码）</span>
         <div class="flex gap-8">
           <button class="btn btn-ghost btn-sm" type="button" id="exp-select-all">全选</button>
@@ -122,13 +122,13 @@ export function openBatchModal(ctx) {
           </label>
         `).join('')}
       </div>
-      <div class="flex mt-12" style="justify-content:flex-end;">
+      <div class="flex justify-end mt-12">
         <button class="btn btn-primary btn-sm" type="button" id="btn-export-summary">${icon('download', 13)}导出汇总表…</button>
       </div>
     </div>
 
-    <details class="fold-card" id="batch-clean-fold" style="margin-bottom:0;">
-      <summary><span style="display:flex;align-items:center;gap:6px;">${icon('shield', 14)} 高级：批量修改元数据（谨慎）</span><span class="tiny tertiary">仅对 .safetensors 生效 · 权重保留</span></summary>
+    <details class="fold-card mb-0" id="batch-clean-fold">
+      <summary><span class="summary-inline-title">${icon('shield', 15)} 高级：批量修改元数据（谨慎）</span><span class="tiny tertiary">仅对 .safetensors 生效 · 权重保留</span></summary>
       <div class="fold-content">
         <div class="flex wrap gap-8 mb-12">
           <button type="button" class="btn btn-sm btn-primary batch-op-btn" data-bop="strip_paths">清理本地路径痕迹</button>
@@ -136,13 +136,13 @@ export function openBatchModal(ctx) {
           <button type="button" class="btn btn-sm btn-secondary batch-op-btn" data-bop="purge">清空全部元数据</button>
         </div>
 
-        <div id="bop-desc" class="small muted mb-12" style="line-height:1.6;"></div>
-        <div id="bop-extra-fields" style="display:none;margin-bottom:12px;">
+        <div id="bop-desc" class="small muted mb-12 lh-relaxed"></div>
+        <div id="bop-extra-fields" class="mb-12" hidden>
           <div class="tiny muted mb-8">每行填写一条 <code>键名=值</code>（会覆盖已有同名字段）：</div>
           <textarea class="input mono" id="batch-fields-ta" rows="4" placeholder="ss_training_comment=By LoRA Lens&#10;modelspec.title=我的模型"></textarea>
         </div>
 
-        <div class="flex wrap" style="justify-content:space-between;gap:10px;">
+        <div class="flex wrap items-center justify-between gap-10">
           <label class="switch-inline">
             <span class="switch"><input type="checkbox" id="batch-backup-chk" ${state.config.autoBackup !== false ? 'checked' : ''}><span class="switch-slider"></span></span>
             写入前自动备份 .bak
@@ -180,15 +180,22 @@ export function openBatchModal(ctx) {
       function describeAction() {
         const descEl = document.querySelector('#bop-desc');
         document.querySelectorAll('[data-bop]').forEach(b => {
-          b.className = `btn btn-sm batch-op-btn ${b.getAttribute('data-bop') === batchAction ? 'btn-primary' : 'btn-secondary'}`;
+          const op = b.getAttribute('data-bop');
+          const active = op === batchAction;
+          const cls = active
+            ? (op === 'purge' ? 'btn-danger-soft is-active' : 'btn-secondary is-op-active')
+            : 'btn-secondary';
+          b.className = `btn btn-sm batch-op-btn ${cls}`;
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
         });
-        document.querySelector('#bop-extra-fields').style.display = batchAction === 'set_fields' ? 'block' : 'none';
+        const extraBox = document.querySelector('#bop-extra-fields');
+        if (extraBox) extraBox.hidden = batchAction !== 'set_fields';
         if (batchAction === 'strip_paths') {
           descEl.innerHTML = '删除训练目录字段 <code>ss_dataset_dirs</code>，并清理其他元数据文本里的本地盘符绝对路径（如 <code>C:\\Users\\...</code>），保护你的电脑用户名与目录隐私，适合在分享模型前使用。';
         } else if (batchAction === 'set_fields') {
           descEl.innerHTML = '向范围内的模型批量写入或覆盖指定键值（例如统一加上作者署名、版本号或使用说明）。';
         } else {
-          descEl.innerHTML = '<span style="color:var(--red);font-weight:600;">注意：这会移除文件中的全部训练元数据（触发词记录、学习率、网络参数说明等），让模型变成干净的纯权重文件。权重张量完全不变；如开启备份可随时从 .bak 还原。</span>';
+          descEl.innerHTML = '<span class="text-danger semibold">注意：这会移除文件中的全部训练元数据（触发词记录、学习率、网络参数说明等），让模型变成干净的纯权重文件。权重张量完全不变；如开启备份可随时从 .bak 还原。</span>';
         }
       }
       describeAction();
@@ -218,7 +225,7 @@ export function openBatchModal(ctx) {
         const actionName = batchAction === 'strip_paths' ? '清理本地路径痕迹' : batchAction === 'purge' ? '清空全部训练元数据' : `写入 ${Object.keys(extra_fields).length} 个字段`;
         const ok = await confirmDialog({
           title: `确认执行「${actionName}」？`,
-          message: `将对范围内 ${paths.length} 个文件执行操作（非 .safetensors 文件会被自动跳过）。${backup ? '每个被修改的原文件都会在旁边生成 .bak 备份。' : '<b style="color:var(--red)">你已关闭 .bak 备份，写入将直接生效。</b>'}`,
+          message: `将对范围内 ${paths.length} 个文件执行操作（非 .safetensors 文件会被自动跳过）。${backup ? '每个被修改的原文件都会在旁边生成 .bak 备份。' : '<b class="text-danger">你已关闭 .bak 备份，写入将直接生效。</b>'}`,
           confirmText: '开始执行',
           danger: batchAction === 'purge' || !backup,
         });
@@ -226,7 +233,7 @@ export function openBatchModal(ctx) {
 
         const runBtn = document.querySelector('#btn-run-batch');
         runBtn.disabled = true;
-        runBtn.innerHTML = `<span class="spinner" style="border-top-color:#fff;"></span>正在处理 0 / ${paths.length}…`;
+        runBtn.innerHTML = `<span class="spinner spinner-on-solid"></span>正在处理 0 / ${paths.length}…`;
         try {
           // 分批调用接口，避免超大批量一次性阻塞过久且能实时显示进度
           const allResults = [];
@@ -246,14 +253,14 @@ export function openBatchModal(ctx) {
           openModal({
             title: '批量处理完成',
             bodyHTML: `
-              <div class="stat-grid mb-12" style="grid-template-columns:repeat(3,1fr);">
+              <div class="stat-grid stat-grid-3 mb-12">
                 <div class="stat-box"><div class="stat-label">总计</div><div class="stat-value">${allResults.length}</div></div>
-                <div class="stat-box"><div class="stat-label">成功修改</div><div class="stat-value" style="color:var(--green-text);">${successSum}</div></div>
+                <div class="stat-box"><div class="stat-label">成功修改</div><div class="stat-value text-success">${successSum}</div></div>
                 <div class="stat-box"><div class="stat-label">未成功 / 跳过</div><div class="stat-value">${allResults.length - successSum}</div></div>
               </div>
               ${allResults.some(r => !r.ok) ? `
                 <div class="tiny muted mb-8">未处理或失败原因：</div>
-                <div class="code-block" style="max-height:200px;">${escapeHtml(allResults.filter(r => !r.ok).map(r => `${(r.path || '').split(/[\\/]/).pop()}：${r.error || '未知原因'}`).join('\n'))}</div>
+                <div class="code-block code-block-200">${escapeHtml(allResults.filter(r => !r.ok).map(r => `${(r.path || '').split(/[\\/]/).pop()}：${r.error || '未知原因'}`).join('\n'))}</div>
               ` : `<div class="small muted">范围内所有可修改的模型均已成功处理。</div>`}
             `,
             footerHTML: `<button class="btn btn-primary" type="button" data-done>完成</button>`,

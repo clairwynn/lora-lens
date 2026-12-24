@@ -29,7 +29,6 @@ function resetDropOverlay() {
   const overlay = document.getElementById('drop-overlay');
   if (overlay) {
     overlay.hidden = true;
-    overlay.style.display = 'none';
     overlay.classList.remove('visible', 'show', 'active');
   }
   document.body.classList.remove('is-dragover', 'native-dragging');
@@ -39,7 +38,6 @@ function showDropOverlay() {
   _lastDragOverAt = Date.now();
   const overlay = document.getElementById('drop-overlay');
   if (overlay) {
-    overlay.style.display = '';
     overlay.hidden = false;
     overlay.classList.add('visible');
   }
@@ -89,6 +87,13 @@ async function init() {
   bindGlobalEvents();
   initWindowBridgeListeners();
   hydrateIcons(document);
+  try {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq && mq.addEventListener && !window.__lensThemeMqBound) {
+      window.__lensThemeMqBound = true;
+      mq.addEventListener('change', () => { if ((state.config.theme || 'system') === 'system') renderSubbarRight(); });
+    }
+  } catch (_) {}
   renderTopbar();
   renderEmptyState();
 
@@ -273,7 +278,7 @@ function promptPathsModal(title) {
     openModal({
       title,
       bodyHTML: `<textarea id="manual-paths-ta" class="input mono" rows="5" placeholder="D:\\LoRA\\model1.safetensors&#10;D:\\LoRA\\另一个文件夹"></textarea>`,
-      footerHTML: `<button class="btn btn-ghost" type="button" data-x="c">取消</button><button class="btn btn-primary" type="button" data-x="o">导入</button>`,
+      footerHTML: `<button class="btn btn-secondary" type="button" data-x="c">取消</button><button class="btn btn-primary" type="button" data-x="o">导入</button>`,
       onClose: (val) => resolve(val || []),
       onMount: (r, close) => {
         r.querySelector('[data-x="c"]').addEventListener('click', () => close(null));
@@ -596,12 +601,12 @@ function dirtyChoiceModal(item) {
     openModal({
       title: '有未保存的修改',
       bodyHTML: `
-        <div style="font-size:13.5px;line-height:1.6;">
+        <div class="confirm-msg">
           模型 <b>${escapeHtml(item.info ? item.info.name : item.path)}</b> 的元数据有未保存的更改。切换前是否保存到文件？
         </div>
       `,
       footerHTML: `
-        <button class="btn btn-ghost" type="button" data-ch="cancel">取消</button>
+        <button class="btn btn-secondary" type="button" data-ch="cancel">取消</button>
         <div class="grow"></div>
         <button class="btn btn-secondary" type="button" data-ch="discard">不保存</button>
         <button class="btn btn-primary" type="button" data-ch="save">保存</button>
@@ -685,6 +690,7 @@ async function removeItemFromQueue(path) {
 }
 
 function switchTab(tab) {
+  const rawTab = tab;
   if (tab === 'tags') {
     tab = 'training';
     const cur0 = activeItem();
@@ -703,7 +709,19 @@ function switchTab(tab) {
   renderTopbar();
   renderActiveView();
   const sc = document.getElementById('content-scroll');
-  if (sc) sc.scrollTop = 0;
+  if (rawTab === 'online') {
+    if (sc) sc.scrollTop = 0;
+    requestAnimationFrame(() => {
+      if (state.activeTab !== 'overview') return;
+      const target = document.getElementById('ov-online-host');
+      if (target) {
+        const reduce = !!state.config.reduceMotion;
+        try { target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); } catch (_) { target.scrollIntoView(); }
+      }
+    });
+  } else if (!(rawTab === 'tags' || (tab === 'training' && it && (it._trSection === 'tags' || it._trSection === 'sample')))) {
+    if (sc) sc.scrollTop = 0;
+  }
 }
 
 // ============================ 后台哈希与在线查询 ============================
@@ -979,7 +997,7 @@ function _createQueueRec(p) {
   el.title = `${p}\n右键：分类 / 家族 / 训练基底 / 对比操作`;
   el.innerHTML = `
     <button class="q-cmp-check" type="button" data-qcmp="${escapeAttr(p)}" title="勾选加入参数对比"></button>
-    <span class="q-thumb-slot" style="display:contents;"></span>
+    <span class="q-thumb-slot q-thumb-contents"></span>
     <div class="queue-item-text">
       <div class="queue-item-name"></div>
       <div class="queue-item-sub q-badges-row"></div>
@@ -1275,12 +1293,11 @@ function renderQueueList() {
     if (!(_queueEmptyEl && _queueEmptyEl.parentNode === listEl && _queueEmptyEl.dataset.mode === mode)) {
       if (!_queueEmptyEl) _queueEmptyEl = document.createElement('div');
       _queueEmptyEl.dataset.mode = mode;
+      _queueEmptyEl.className = mode === 'empty' ? 'queue-empty-box' : 'empty-inline queue-nomatch-inline';
       if (mode === 'empty') {
-        _queueEmptyEl.style.cssText = 'padding:26px 12px;text-align:center;color:var(--text-tertiary);font-size:12px;line-height:1.7;';
-        _queueEmptyEl.innerHTML = `队列空空如也<br><span style="font-size:11px;">导入模型文件或文件夹后会显示在这里</span>`;
+        _queueEmptyEl.innerHTML = `<div class="queue-empty-title">队列为空</div><div class="tiny tertiary">导入模型文件或文件夹后会显示在这里</div>`;
       } else {
-        _queueEmptyEl.style.cssText = 'padding:20px 8px;text-align:center;color:var(--text-tertiary);font-size:12px;';
-        _queueEmptyEl.textContent = `没有匹配「${q}」的模型`;
+        _queueEmptyEl.textContent = '没有匹配的模型';
       }
       listEl.appendChild(_queueEmptyEl);
     }
@@ -1335,7 +1352,7 @@ function renderQueueList() {
 
   const dirtyTotal = state.order.reduce((acc, p) => acc + (isDirty(state.items.get(p)) ? 1 : 0), 0);
   const cmpCount = getCompareCount();
-  const statsHtml = `共 ${state.order.length} 个模型${cmpCount ? ` · 对比 ${cmpCount}` : ''}${dirtyTotal ? ` · <span style="color:var(--accent-bright);font-weight:600;">${dirtyTotal} 个未保存</span>` : ''}`;
+  const statsHtml = `共 ${state.order.length} 个模型${cmpCount ? ` · 对比 ${cmpCount}` : ''}${dirtyTotal ? ` · <span class="accent-text semibold">${dirtyTotal} 个未保存</span>` : ''}`;
   if (listEl.dataset.statsHtml !== statsHtml) {
     statsEl.innerHTML = statsHtml;
     listEl.dataset.statsHtml = statsHtml;
@@ -1410,10 +1427,12 @@ function middleEllipsisPath(p, maxLen = 58) {
 
 function updateCompareBadgeOnly() {
   const n = getCompareCount();
-  const html = `${icon('columns', 16)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
+  const html = `${icon('columns', 15)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
   document.querySelectorAll('#tb-compare-btn').forEach(btn => {
     btn.innerHTML = html;
     btn.classList.toggle('has-items', n > 0);
+    btn.title = '模型对比（参数 / 权重）';
+    btn.setAttribute('aria-label', '模型对比（参数 / 权重）');
   });
 }
 
@@ -1434,14 +1453,17 @@ function openTopbarMoreMenu(anchorBtn, it) {
 function renderSubbarRight() {
   const sr = document.getElementById('subbar-right');
   if (!sr) return;
-  const themeIcon = document.documentElement.getAttribute('data-theme') === 'dark' ? 'sun' : 'moon';
+  const themeMode = document.documentElement.getAttribute('data-theme') || 'system';
+  const sysDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const isDarkNow = themeMode === 'dark' || (themeMode !== 'light' && sysDark);
+  const themeIcon = isDarkNow ? 'sun' : 'moon';
   const cmpCount = getCompareCount();
   sr.innerHTML = `
     <div class="subbar-tools">
-      <button class="tb-ico-btn tb-compare-btn subbar-tool-btn ${cmpCount ? 'has-items' : ''}" type="button" id="tb-compare-btn" title="多模型参数对比" aria-label="多模型参数对比">${icon('columns', 16)}${cmpCount ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${cmpCount}</span>` : ''}</button>
+      <button class="tb-ico-btn tb-compare-btn subbar-tool-btn ${cmpCount ? 'has-items' : ''}" type="button" id="tb-compare-btn" title="模型对比（参数 / 权重）" aria-label="模型对比（参数 / 权重）">${icon('columns', 15)}${cmpCount ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${cmpCount}</span>` : ''}</button>
       <button class="tb-ico-btn subbar-tool-btn" type="button" id="tb-theme" title="切换浅色 / 深色主题" aria-label="切换主题">${icon(themeIcon, 15)}</button>
       <button class="tb-ico-btn subbar-tool-btn" type="button" id="tb-settings" title="偏好设置" aria-label="偏好设置">${icon('settings', 15)}</button>
-      <button class="tb-ico-btn subbar-tool-btn" type="button" id="tb-more-btn" title="更多操作" aria-label="更多操作">${icon('more', 17)}</button>
+      <button class="tb-ico-btn subbar-tool-btn" type="button" id="tb-more-btn" title="更多操作" aria-label="更多操作">${icon('more', 15)}</button>
     </div>
   `;
   sr.querySelector('#tb-theme')?.addEventListener('click', toggleThemeQuick);
@@ -1492,10 +1514,22 @@ function renderTopbar() {
   updateWindowControlsVisibility();
 }
 
+let _themeTransTimer = null;
+function flashThemeTransition() {
+  const reduce = !!state.config.reduceMotion || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (reduce) return;
+  const root = document.documentElement;
+  root.classList.add('theme-transitioning');
+  clearTimeout(_themeTransTimer);
+  _themeTransTimer = setTimeout(() => root.classList.remove('theme-transitioning'), 210);
+}
+
 function toggleThemeQuick() {
   const cur = state.config.theme || 'system';
-  const next = cur === 'dark' ? 'light' : 'dark';
+  const curIsDark = cur === 'dark' || (cur === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const next = curIsDark ? 'light' : 'dark';
   state.config.theme = next;
+  flashThemeTransition();
   applyTheme(next);
   try { localStorage.setItem('lens.themeCache', next); } catch (e) {}
   api('config/update', { partial: { theme: next } }).catch(() => {});
@@ -1506,13 +1540,14 @@ function renderEmptyState() {
   const content = document.getElementById('content');
   content.innerHTML = `
     <div class="empty-state empty-hero-clean">
-      <img src="/assets/icon.png" alt="LoRA Lens 透镜" style="width:76px;height:76px;border-radius:19px;box-shadow:0 10px 26px rgba(0,0,0,0.08);">
-      <h2 class="empty-title" style="margin-top:16px;">LoRA Lens・透镜</h2>
-      <div class="flex wrap gap-12 mt-16" style="justify-content:center;margin-top:22px;">
-        <button class="btn btn-primary btn-lg" type="button" id="empty-import-files">${icon('plus', 16)}导入模型</button>
-        <button class="btn btn-secondary btn-lg" type="button" id="empty-import-folder">${icon('folder', 16)}导入文件夹</button>
+      <img src="/assets/icon.png" alt="LoRA Lens 透镜" class="empty-hero-img">
+      <h2 class="empty-title">LoRA Lens 透镜</h2>
+      <div class="empty-subtitle tiny tertiary">LoRA / DoRA 元数据与权重分析工具</div>
+      <div class="flex wrap justify-center gap-12 empty-actions">
+        <button class="btn btn-primary btn-lg" type="button" id="empty-import-files">${icon('plus', 15)}导入模型</button>
+        <button class="btn btn-secondary btn-lg" type="button" id="empty-import-folder">${icon('folder', 15)}导入文件夹</button>
       </div>
-      <div class="tiny tertiary mt-12" style="margin-top:14px;">将模型文件或文件夹直接拖入窗口 · Ctrl+O 导入</div>
+      <div class="tiny tertiary empty-drop-hint">将模型文件或文件夹直接拖入窗口 · Ctrl+O 导入</div>
     </div>
   `;
   content.querySelector('#empty-import-files').addEventListener('click', pickAndImportFiles);
@@ -1541,8 +1576,8 @@ function renderActiveView() {
   if (it.error && !it.info) {
     content.innerHTML = `
       <div class="card empty-state">
-        <div style="color:var(--red);margin-bottom:12px;">${icon('alert-circle', 34)}</div>
-        <div class="bold" style="font-size:15px;">无法解析该文件</div>
+        <div class="err-icon-box text-danger">${icon('alert-circle', 20)}</div>
+        <div class="bold text-15">无法解析该文件</div>
         <div class="small muted mt-8">${escapeHtml(it.error)}</div>
         <div class="tiny tertiary mono mt-8">${escapeHtml(it.path)}</div>
         <div class="flex gap-8 mt-16">
@@ -1559,7 +1594,7 @@ function renderActiveView() {
   if (!it.info || it.loading && !it.info) {
     content.innerHTML = `
       <div class="card empty-state">
-        <div class="spinner" style="width:26px;height:26px;border-width:3px;margin-bottom:14px;"></div>
+        <div class="spinner spinner-lg"></div>
         <div class="bold">正在快速读取文件头部…</div>
         <div class="tiny tertiary mono mt-8">${escapeHtml(it.path)}</div>
       </div>
@@ -1584,10 +1619,15 @@ async function openExternal(kind, target) {
 
 // ============================ 界面偏好、侧栏分组/调宽、历史返回与启动缓存恢复 ============================
 
+let _lastAppliedThemeForTransition = '';
 function applyUiPrefs() {
   const compact = state.config.uiDensity === 'compact';
   document.documentElement.classList.toggle('density-compact', compact);
   document.body.classList.toggle('density-compact', compact);
+  document.documentElement.classList.toggle('reduce-motion', !!state.config.reduceMotion);
+  const themeNow = state.config.theme || 'system';
+  if (_lastAppliedThemeForTransition && _lastAppliedThemeForTransition !== themeNow) flashThemeTransition();
+  _lastAppliedThemeForTransition = themeNow;
   const w = Number(state.config.sidebarWidth);
   if (w >= 220 && w <= 520) {
     document.documentElement.style.setProperty('--sidebar-w', `${w}px`);
@@ -1626,6 +1666,13 @@ function initQueueTools() {
 
   const moreBtn = document.getElementById('btn-queue-more');
   if (moreBtn) moreBtn.addEventListener('click', () => openQueueMoreMenu(moreBtn));
+  const dropMini = document.getElementById('drop-mini');
+  if (dropMini) {
+    dropMini.addEventListener('click', () => pickAndImportFiles());
+    dropMini.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickAndImportFiles(); }
+    });
+  }
 
   // 侧栏右缘拖拽调宽
   const handle = document.getElementById('sidebar-resizer');
@@ -1818,11 +1865,11 @@ async function openSourcesManageModal() {
     const wrap = r.querySelector('#sources-list');
     if (!wrap) return;
     wrap.innerHTML = state.sources.length ? state.sources.map((s, i) => `
-      <div class="kv-row" style="padding:8px 0;">
-        <span class="kv-key mono small" style="word-break:break-all;max-width:82%;" title="${escapeAttr(s)}">${escapeHtml(s)}</span>
+      <div class="kv-row source-kv-row">
+        <span class="kv-key mono small source-kv-key" title="${escapeAttr(s)}">${escapeHtml(s)}</span>
         <button type="button" class="btn btn-ghost btn-sm" data-rm-src="${i}">移除</button>
       </div>
-    `).join('') : '<div class="tiny tertiary" style="padding:10px 0;">尚未记录来源文件夹。通过「导入文件夹」导入模型时会自动记录。</div>';
+    `).join('') : '<div class="empty-inline">尚未记录来源文件夹</div>';
     wrap.querySelectorAll('[data-rm-src]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const idx = Number(btn.getAttribute('data-rm-src'));
@@ -1836,7 +1883,7 @@ async function openSourcesManageModal() {
     title: '来源文件夹管理',
     bodyHTML: `
       <div class="small muted mb-12">开启「启动时检查来源文件夹新增模型」后，应用只扫描以下文件夹顶层的 .safetensors / .gguf 文件（不递归子目录）。</div>
-      <div id="sources-list" style="max-height:280px;overflow:auto;"></div>
+      <div id="sources-list" class="sources-list"></div>
     `,
     footerHTML: `
       <button class="btn btn-ghost" type="button" data-x="scan">立即检查新模型</button>
@@ -1960,7 +2007,7 @@ function windowControlsHtml() {
       </button>
       <button type="button" class="win-ctrl-btn win-ctrl-max" id="win-btn-max" title="最大化" aria-label="最大化">
         <svg class="win-ico-max" viewBox="0 0 12 12" fill="none" aria-hidden="true"><rect x="1.85" y="1.85" width="8.3" height="8.3" rx="1.1" stroke="currentColor" stroke-width="1.1"/></svg>
-        <svg class="win-ico-restore" viewBox="0 0 12 12" fill="none" style="display:none" aria-hidden="true">
+        <svg class="win-ico-restore" viewBox="0 0 12 12" fill="none" aria-hidden="true">
           <path d="M4.2 4V2.7c0-.66.54-1.2 1.2-1.2h4.1c.66 0 1.2.54 1.2 1.2v4.1c0 .66-.54 1.2-1.2 1.2H8.2" stroke="currentColor" stroke-width="1.05"/>
           <rect x="1.5" y="4" width="6.5" height="6.5" rx="1.05" stroke="currentColor" stroke-width="1.1"/>
         </svg>

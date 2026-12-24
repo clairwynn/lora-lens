@@ -41,8 +41,8 @@ function numText(v, digits = 4) {
 }
 
 function badgeSource(row) {
-  if (row.source === 'infer') return '<span class="tiny tertiary" style="font-size:10.5px;white-space:nowrap;">张量实测</span>';
-  if (row.source_label === '内嵌配置') return '<span class="tiny tertiary" style="font-size:10.5px;white-space:nowrap;" title="来自文件内嵌配置对象">内嵌配置</span>';
+  if (row.source === 'infer') return '<span class="tr-src-badge tiny tertiary">张量实测</span>';
+  if (row.source_label === '内嵌配置') return '<span class="tr-src-badge tiny tertiary" title="来自文件内嵌配置对象">内嵌配置</span>';
   return '';
 }
 
@@ -51,6 +51,42 @@ function sourceLabelOf(row) {
   if (sk === 'tensor' || sk === 'tensor_measured') return '张量实测';
   if (sk === 'config' || sk === 'embedded_config') return '内嵌配置';
   return '内嵌元数据';
+}
+
+function cleanCommentText(info, a) {
+  const raw = (a && a.training_comment) || (info && info.raw_metadata && info.raw_metadata['ss_training_comment']) || '';
+  const str = String(raw || '').trim();
+  return /^(none|null|nil|undefined)$/i.test(str) ? '' : str;
+}
+
+function extractTriggers(info, a) {
+  const raw = info.raw_metadata || {};
+  let trigRaw = (a && Array.isArray(a.metadata_triggers) && a.metadata_triggers.length ? a.metadata_triggers : null)
+    || raw['modelspec.trigger_words'] || raw['ss_trigger_words'] || raw['modelspec.trigger_phrase'] || raw['ss_trigger_phrase'] || '';
+  let triggers = [];
+  if (Array.isArray(trigRaw)) {
+    triggers = trigRaw.map(x => String(x || '').trim()).filter(Boolean);
+  } else if (typeof trigRaw === 'string') {
+    try {
+      const parsed = JSON.parse(trigRaw);
+      if (Array.isArray(parsed)) triggers = parsed.map(x => String(x || '').trim()).filter(Boolean);
+      else triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
+    } catch (_) {
+      triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
+    }
+  }
+  return Array.from(new Set(triggers.filter(t => !/^(none|null|nil)$/i.test(t))));
+}
+
+function groupByCanon(data) {
+  const map = new Map();
+  const groups = (data && Array.isArray(data.groups)) ? data.groups : [];
+  for (const g of groups) {
+    for (const r of (g.rows || [])) {
+      if (!map.has(r.canonical)) map.set(r.canonical, r);
+    }
+  }
+  return map;
 }
 
 function renderRowHtml(row) {
@@ -72,16 +108,16 @@ function renderRowHtml(row) {
         </div>
         <div class="tr-row-right">
           <span class="tr-row-value" title="${escapeAttr(fullTip)}">${escapeHtml(cleanVal)}</span>
-          ${hasDetail ? `<span class="tr-caret">›</span>` : ''}
+          ${hasDetail ? `<span class="tr-caret" aria-hidden="true">${icon('chevron-right', 13)}</span>` : ''}
         </div>
       </div>
       <div class="tr-row-detail" hidden>
-        ${hasFullMore ? `<div class="tiny mono tertiary" style="line-height:1.6;margin-bottom:6px;word-break:break-all;max-height:180px;overflow:auto;">${escapeHtml(row.full_value_text)}</div>` : ''}
-        ${row.extra_note ? `<div class="tiny mono tertiary" style="line-height:1.6;margin-bottom:6px;word-break:break-all;">${escapeHtml(row.extra_note)}</div>` : ''}
-        ${row.conflict_text ? `<div class="tiny mono tertiary" style="line-height:1.6;margin-bottom:6px;word-break:break-all;">${escapeHtml(row.conflict_text)}</div>` : ''}
+        ${hasFullMore ? `<div class="tr-detail-pre tiny mono tertiary">${escapeHtml(row.full_value_text)}</div>` : ''}
+        ${row.extra_note ? `<div class="tr-detail-pre tiny mono tertiary">${escapeHtml(row.extra_note)}</div>` : ''}
+        ${row.conflict_text ? `<div class="tr-detail-pre tiny mono tertiary">${escapeHtml(row.conflict_text)}</div>` : ''}
         ${hasKv ? `
           <div class="kv-mini-table">
-            ${row.kv.slice(0, 80).map(kv => `<div class="kv-row" style="padding:4px 0;"><span class="kv-key mono small">${escapeHtml(String(kv.k ?? kv.key ?? ''))}</span><span class="kv-val mono small" style="text-align:right;word-break:break-all;max-width:68%;">${escapeHtml(String(kv.v !== undefined ? kv.v : (kv.value ?? '')))}</span></div>`).join('')}
+            ${row.kv.slice(0, 80).map(kv => `<div class="kv-row tr-kv-row"><span class="kv-key mono small">${escapeHtml(String(kv.k ?? kv.key ?? ''))}</span><span class="kv-val mono small tr-kv-val">${escapeHtml(String(kv.v !== undefined ? kv.v : (kv.value ?? '')))}</span></div>`).join('')}
           </div>
         ` : ''}
       </div>
@@ -91,26 +127,22 @@ function renderRowHtml(row) {
 
 function bindRowExpansion(root) {
   root.querySelectorAll('.tr-row.expandable').forEach(el => {
+    if (el.dataset.expBound === '1') return;
+    el.dataset.expBound = '1';
     el.addEventListener('click', (e) => {
       if (e.target.closest('button, a')) return;
       const det = el.querySelector('.tr-row-detail');
-      const caret = el.querySelector('.tr-caret');
       if (!det) return;
-      det.hidden = !det.hidden;
-      el.classList.toggle('is-open', !det.hidden);
-      if (caret) caret.textContent = det.hidden ? '›' : '⌄';
+      const open = det.hidden;
+      det.hidden = !open;
+      el.classList.toggle('is-open', open);
     });
   });
 }
 
-function renderTrainingSummaryCard(data, info, a, ss) {
-  const groups = Array.isArray(data.groups) ? data.groups : [];
-  const byCanon = new Map();
-  for (const g of groups) {
-    for (const r of (g.rows || [])) {
-      if (!byCanon.has(r.canonical)) byCanon.set(r.canonical, r);
-    }
-  }
+// TR-02：核心参数速览只保留 Rank / Alpha / 学习率 / 训练步数 4 项（缺失项不硬凑空卡）
+function renderTrainingSummaryCard(data, info, a) {
+  const byCanon = groupByCanon(data);
   const pick = (canons) => {
     for (const c of canons) {
       const r = byCanon.get(c);
@@ -121,69 +153,69 @@ function renderTrainingSummaryCard(data, info, a, ss) {
     return null;
   };
 
-  const cells = [];
-  const ssObj = ss || {};
-  const hasImgs = ssObj.images !== null && ssObj.images !== undefined;
-  if (hasImgs) {
-    cells.push({ label: ssObj.images_label || '样本规模', val: `${numText(ssObj.images)} 张`, tip: '内嵌子集图片数汇总口径' });
-  } else if (ssObj.images_kind === 'epoch_only' && ssObj.epoch_samples !== null && ssObj.epoch_samples !== undefined) {
-    cells.push({ label: '每轮样本数', val: numText(ssObj.epoch_samples), tip: '原图张数未记录' });
-  }
-  if (ssObj.epoch_samples !== null && ssObj.epoch_samples !== undefined && (hasImgs && Number(ssObj.epoch_samples) !== Number(ssObj.images))) {
-    cells.push({ label: '每轮样本', val: numText(ssObj.epoch_samples) });
-  }
-
   const specs = [
-    { label: 'Rank / Dim', keys: ['dim'] },
-    { label: 'Alpha', keys: ['alpha'] },
+    { label: 'Rank / Dim', keys: ['dim'], fallback: (a && a.rank) ? { val: String(a.rank), full: '张量实测 Rank：' + a.rank } : null },
+    { label: 'Alpha', keys: ['alpha'], fallback: (a && (a.alpha !== null && a.alpha !== undefined && a.alpha !== '')) ? { val: String(a.alpha), full: '张量实测 Alpha：' + a.alpha } : null },
     { label: '学习率', keys: ['lr'] },
-    { label: '优化器', keys: ['optimizer'], max: 20 },
-    { label: 'Batch 大小', keys: ['batch_size'] },
     { label: '训练步数', keys: ['max_train_steps', 'saved_steps'] },
-    { label: 'Epoch', keys: ['num_epochs', 'saved_epoch'] },
-    { label: '训练分辨率', keys: ['resolution'], max: 20 },
   ];
+  const cells = [];
   for (const sp of specs) {
-    const hit = pick(sp.keys);
+    const hit = pick(sp.keys) || sp.fallback;
     if (!hit) continue;
-    const disp = sp.max ? shortText(hit.val, sp.max) : shortText(hit.val, 24);
-    cells.push({ label: sp.label, val: disp, tip: hit.full });
-    if (cells.length >= 8) break;
+    cells.push({ label: sp.label, val: shortText(hit.val, 24), tip: hit.full });
   }
+  if (!cells.length) return '';
 
-  const raw = info.raw_metadata || {};
-  let trigRaw = a.metadata_triggers || raw['modelspec.trigger_words'] || raw['ss_trigger_words'] || '';
-  let triggers = [];
-  if (Array.isArray(trigRaw)) {
-    triggers = trigRaw.map(x => String(x || '').trim()).filter(Boolean);
-  } else if (typeof trigRaw === 'string') {
-    try {
-      const parsed = JSON.parse(trigRaw);
-      if (Array.isArray(parsed)) triggers = parsed.map(x => String(x || '').trim()).filter(Boolean);
-      else triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
-    } catch (_) {
-      triggers = trigRaw.split(',').map(x => x.trim()).filter(Boolean);
-    }
-  }
-  triggers = Array.from(new Set(triggers));
-  const comment = String(a.training_comment || raw['ss_training_comment'] || '').trim();
+  return `
+    <div class="card ss-card-compact tr-summary-card" id="sample-scale-card">
+      <div class="card-header tr-card-head">
+        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 15)}</span>核心参数速览</h3>
+      </div>
+      <div class="tr-ov-grid">
+        ${cells.map(c => `
+          <div class="tr-ov-cell" title="${escapeAttr(c.tip || c.label)}">
+            <div class="tr-ov-label">${escapeHtml(c.label)}</div>
+            <div class="tr-ov-val tabular">${escapeHtml(c.val)}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
 
+function renderSampleSectionCard(data, info, a) {
+  const ssObj = (data && data.sample_scale) || (a && a.sample_scale) || {};
+  const comment = cleanCommentText(info, a);
+  const triggers = extractTriggers(info, a);
   const subs = Array.isArray(ssObj.subsets) ? ssObj.subsets : [];
-  const bk = data.buckets;
+  const bk = data && data.buckets;
   const hasBk = !!(bk && bk.available && Array.isArray(bk.items) && bk.items.length);
+
+  const facts = [];
+  if (ssObj.images !== null && ssObj.images !== undefined) {
+    facts.push({ label: ssObj.images_label || '样本规模', text: `${numText(ssObj.images)} 张`, tip: '内嵌子集图片数汇总口径' });
+  } else if (ssObj.images_kind === 'epoch_only' && ssObj.epoch_samples !== null && ssObj.epoch_samples !== undefined) {
+    facts.push({ label: '每轮样本数', text: numText(ssObj.epoch_samples), tip: '原图张数未记录，显示每轮样本数' });
+  }
+  if (ssObj.epoch_samples !== null && ssObj.epoch_samples !== undefined && Number(ssObj.epoch_samples) !== Number(ssObj.images)) {
+    facts.push({ label: '每轮样本', text: numText(ssObj.epoch_samples), tip: '单 Epoch 有效样本数（含重复次数）' });
+  }
+
+  if (!facts.length && !triggers.length && !comment && !subs.length && !hasBk) return '';
+
   let bkBody = '';
-  let bkTotal = 0;
   if (hasBk) {
     const items = bk.items.map(it => ({ label: it.label || `${it.width} × ${it.height}`, count: Number(it.count ?? it.img_count) || 0 }));
     const maxC = Math.max(1, ...items.map(it => it.count));
-    bkTotal = Number(bk.total) || items.reduce((s, x) => s + x.count, 0);
+    const bkTotal = Number(bk.total) || items.reduce((s, x) => s + x.count, 0);
     bkBody = `
       <details class="ss-sub-details tr-bk-fold">
-        <summary>训练分桶分布（内嵌 ${numText(bkTotal)} 张）</summary>
+        <summary><span>训练分桶分布（内嵌 ${numText(bkTotal)} 张）</span></summary>
         <div class="bucket-grid tr-bk-inline-grid">
           ${items.map(it => {
             const pct = maxC ? Math.max(3, Math.round(it.count / maxC * 100)) : 0;
-            return `<div class="bucket-row"><span class="mono small bucket-label">${escapeHtml(it.label)}</span><div class="bucket-track"><div class="bucket-fill" style="width:${pct}%;"></div></div><span class="mono small bucket-count">${numText(it.count)}</span></div>`;
+            return `<div class="bucket-row"><span class="mono small bucket-label">${escapeHtml(it.label)}</span><div class="bucket-track"><div class="bucket-fill" style="--w:${pct}%;"></div></div><span class="mono small bucket-count tabular">${numText(it.count)}</span></div>`;
           }).join('')}
         </div>
       </details>
@@ -191,48 +223,38 @@ function renderTrainingSummaryCard(data, info, a, ss) {
   }
 
   return `
-    <div class="card ss-card-compact tr-summary-card" id="sample-scale-card">
-      <div class="tr-ov-head">
-        <h3 class="card-title"><span class="card-title-icon">${icon('layers', 15)}</span>核心参数速览</h3>
-        ${!cells.length ? '<span class="tiny tertiary">未内嵌常用训练超参</span>' : ''}
+    <div class="card tr-sample-card" id="tr-sample-card">
+      <div class="card-header tr-card-head">
+        <h3 class="card-title"><span class="card-title-icon">${icon('box', 15)}</span>样本与子集</h3>
+        ${facts.length ? `<div class="tr-sample-facts tiny tertiary">${facts.map(f => `<span class="tr-fact-item" title="${escapeAttr(f.label + '：' + f.tip)}">${escapeHtml(f.label)} <b class="mono">${escapeHtml(f.text)}</b></span>`).join('<span class="ov-fact-sep" aria-hidden="true">·</span>')}</div>` : ''}
       </div>
-      ${cells.length ? `
-        <div class="tr-ov-grid">
-          ${cells.map(c => `
-            <div class="tr-ov-cell" title="${escapeAttr(c.tip || c.label)}">
-              <div class="tr-ov-label">${escapeHtml(c.label)}</div>
-              <div class="tr-ov-val">${escapeHtml(c.val)}</div>
-            </div>
-          `).join('')}
-        </div>
-      ` : ''}
       ${triggers.length ? `
-        <div class="tr-ov-inline-row">
-          <span class="tr-ov-inline-label">触发词</span>
+        <div class="tr-ov-inline-row tr-tw-row">
+          <span class="tr-ov-inline-label">内嵌触发词</span>
           <div class="tr-ov-tw-pills">
-            ${triggers.map(t => `<button type="button" class="tag-pill" data-tr-copy-tag="${escapeAttr(t)}" title="点击复制">${escapeHtml(t)}</button>`).join('')}
-            <button type="button" class="btn btn-ghost btn-sm tr-ov-tw-all" id="tr-copy-all-tw" title="复制全部触发词">${icon('copy', 11)}复制全部</button>
+            ${triggers.map(t => `<button type="button" class="tag-pill" data-tr-copy-tag="${escapeAttr(t)}" title="点击复制触发词">${escapeHtml(t)}</button>`).join('')}
+            <button type="button" class="btn btn-ghost btn-xs tr-ov-tw-all" id="tr-copy-all-tw" title="复制全部内嵌触发词">${icon('copy', 13)}复制全部</button>
           </div>
         </div>
       ` : ''}
       ${comment ? `
-        <div class="tr-ov-inline-row">
-          <span class="tr-ov-inline-label">备注</span>
-          <div class="tr-ov-comment" id="tr-comment-box" title="点击复制备注">${escapeHtml(comment)}</div>
+        <div class="tr-ov-inline-row tr-comment-row">
+          <span class="tr-ov-inline-label">训练备注</span>
+          <div class="tr-ov-comment tr-comment-clamp" id="tr-comment-box" role="button" tabindex="0" title="${escapeAttr(comment)}">${escapeHtml(comment)}</div>
         </div>
       ` : ''}
       ${subs.length ? `
         <details class="ss-sub-details">
-          <summary>内嵌子集记录（${subs.length} 组）</summary>
-          <div class="table-wrap mt-8" style="max-height:240px;overflow:auto;">
+          <summary><span>内嵌子集记录（${subs.length} 组）</span></summary>
+          <div class="table-wrap tr-subs-table-wrap mt-8">
             <table class="tr-mini-table">
-              <thead><tr><th>子集名称</th><th>每图重复</th><th>原图张数</th><th>每轮样本</th></tr></thead>
+              <thead><tr><th>子集名称</th><th class="num-col">每图重复</th><th class="num-col">原图张数</th><th class="num-col">每轮样本</th></tr></thead>
               <tbody>
                 ${subs.map(s => `<tr>
-                  <td class="mono small">${escapeHtml(String(s.name || '—'))}</td>
-                  <td class="mono">${s.repeat !== null && s.repeat !== undefined ? numText(s.repeat) : '—'}</td>
-                  <td class="mono">${s.img_count !== null && s.img_count !== undefined ? numText(s.img_count) : '—'}</td>
-                  <td class="mono">${s.epoch_samples !== null && s.epoch_samples !== undefined ? numText(s.epoch_samples) : '—'}</td>
+                  <td class="mono small" title="${escapeAttr(String(s.name || ''))}">${escapeHtml(String(s.name || '—'))}</td>
+                  <td class="mono num-col tabular">${s.repeat !== null && s.repeat !== undefined ? numText(s.repeat) : '—'}</td>
+                  <td class="mono num-col tabular">${s.img_count !== null && s.img_count !== undefined ? numText(s.img_count) : '—'}</td>
+                  <td class="mono num-col tabular">${s.epoch_samples !== null && s.epoch_samples !== undefined ? numText(s.epoch_samples) : '—'}</td>
                 </tr>`).join('')}
               </tbody>
             </table>
@@ -278,7 +300,7 @@ function renderParamsListInner(data, item, root) {
             <span class="tr-group-title">${escapeHtml(gtitle)}</span>
             <span class="tr-group-count mono">${rows.length}</span>
           </div>
-          <span class="tr-group-chevron">›</span>
+          <span class="tr-group-chevron" aria-hidden="true">${icon('chevron-down', 13)}</span>
         </summary>
         <div class="tr-group-body">
           ${rows.map(renderRowHtml).join('')}
@@ -298,13 +320,13 @@ function renderParamsListInner(data, item, root) {
         <span class="search-icon">${icon('search', 13)}</span>
         <input type="text" id="tr-filter-input" class="input input-sm" placeholder="搜索参数…" value="${escapeAttr(filterText)}" autocomplete="off">
       </div>
-      <div class="flex gap-6" style="margin-left:auto;">
-        <button class="btn btn-ghost btn-sm" type="button" id="tr-expand-all">展开</button>
-        <button class="btn btn-ghost btn-sm" type="button" id="tr-collapse-all">收起</button>
+      <div class="tr-list-btns flex gap-4">
+        <button class="btn btn-ghost btn-xs" type="button" id="tr-expand-all">展开全部</button>
+        <button class="btn btn-ghost btn-xs" type="button" id="tr-collapse-all">收起全部</button>
       </div>
     </div>
     <div id="tr-groups-wrap">
-      ${groupsHtml || `<div class="tiny muted" style="padding:12px 2px;">没有匹配的参数项。</div>`}
+      ${groupsHtml || `<div class="empty-inline small muted">没有匹配的参数项。</div>`}
     </div>
   `;
 
@@ -366,90 +388,228 @@ function renderParamsListInner(data, item, root) {
   bindRowExpansion(listHost);
 }
 
-async function renderTrainingParamsSubseg(host, item, ctx) {
+function bindSampleEvents(scope, info, a) {
+  scope.querySelector('#tr-copy-all-tw')?.addEventListener('click', () => {
+    const btns = Array.from(scope.querySelectorAll('[data-tr-copy-tag]')).map(b => b.getAttribute('data-tr-copy-tag')).filter(Boolean);
+    if (btns.length) copyText(btns.join(', '), false, '内嵌触发词');
+  });
+  scope.querySelectorAll('[data-tr-copy-tag]').forEach(el => {
+    el.addEventListener('click', () => {
+      copyText(el.getAttribute('data-tr-copy-tag'), false, '触发词');
+      el.classList.add('just-copied');
+      setTimeout(() => el.classList.remove('just-copied'), 700);
+    });
+  });
+  const cBox = scope.querySelector('#tr-comment-box');
+  if (cBox) {
+    const doCopy = () => {
+      const txt = cleanCommentText(info, a);
+      if (txt) copyText(txt, false, '训练备注');
+    };
+    cBox.addEventListener('click', doCopy);
+    cBox.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); doCopy(); }
+    });
+  }
+}
+
+async function renderTrainingParamsSections(container, item, ctx) {
   const info = item.info || {};
   const a = info.analysis || {};
-  const ss = a.sample_scale || null;
 
-  const renderLoaded = (data) => {
-    if (!isViewAlive(item, host, 'training') || item._trSection !== 'params') return;
+  const paintAll = (data) => {
+    if (!isViewAlive(item, container, 'training')) return;
+    const coreHost = container.querySelector('#tr-core-host');
+    const paramsHost = container.querySelector('#tr-params-host');
+    const sampleHost = container.querySelector('#tr-sample-host');
+    const listWrap = container.querySelector('#tr-params-list-host');
+    if (!coreHost || !paramsHost || !sampleHost) return;
+
+    coreHost.innerHTML = renderTrainingSummaryCard(data, info, a);
+    sampleHost.innerHTML = renderSampleSectionCard(data, info, a);
+    bindSampleEvents(sampleHost, info, a);
+
+    const sampleSec = container.querySelector('#tr-sec-sample');
+    const sampleAnchor = container.querySelector('#tr-anchor-sample');
+    const hasSample = !!(sampleSec && sampleSec.querySelector('#tr-sample-card'));
+    if (sampleAnchor) sampleAnchor.hidden = !hasSample;
+    if (sampleSec) sampleSec.hidden = !hasSample;
+    if (!hasSample && item._trSection === 'sample') {
+      item._trSection = 'params';
+      container.querySelectorAll('[data-tr-subseg]').forEach(b => {
+        const on = b.getAttribute('data-tr-subseg') === 'params';
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+      });
+    }
+
     if (!data || data.ok === false) {
-      host.innerHTML = `<div class="card"><div class="small muted">${escapeHtml((data && data.error) || '当前文件未内嵌可读取的训练参数。')}</div></div>`;
+      paramsHost.innerHTML = `<div class="card tr-params-main-card" id="tr-params-main-card"><div class="empty-inline small muted">${escapeHtml((data && data.error) || '当前文件未内嵌可读取的训练参数，下方展示文件解析摘要。')}</div><div id="tr-params-list-host"></div></div>`;
+      renderFallbackMetaGroups(info, a, container.querySelector('#tr-params-list-host'));
       return;
     }
-    host.innerHTML = `
-      ${renderTrainingSummaryCard(data, info, a, data.sample_scale || ss)}
-      <div class="card tr-params-main-card" id="tr-params-main-card">
-        <div id="tr-params-list-host"></div>
-      </div>
-    `;
-    host.querySelector('#tr-copy-all-tw')?.addEventListener('click', () => {
-      const btns = Array.from(host.querySelectorAll('[data-tr-copy-tag]')).map(b => b.getAttribute('data-tr-copy-tag'));
-      if (btns.length) { copyText(btns.join(', '), false, '内嵌触发词'); }
-    });
-    host.querySelectorAll('[data-tr-copy-tag]').forEach(el => {
-      el.addEventListener('click', () => {
-        copyText(el.getAttribute('data-tr-copy-tag'), false, '标签');
-        el.classList.add('just-copied');
-        setTimeout(() => el.classList.remove('just-copied'), 700);
-      });
-    });
-    host.querySelector('#tr-comment-box')?.addEventListener('click', () => {
-      const txt = (a.training_comment || (info.raw_metadata || {})['ss_training_comment'] || '').toString().trim();
-      if (txt) copyText(txt, false, '训练备注');
-    });
-    renderParamsListInner(data, item, host);
+
+    if (!paramsHost.querySelector('#tr-params-main-card')) {
+      paramsHost.innerHTML = `<div class="card tr-params-main-card" id="tr-params-main-card"><div class="card-header tr-card-head"><h3 class="card-title"><span class="card-title-icon">${icon('file-text', 15)}</span>训练参数明细</h3></div><div id="tr-params-list-host"></div></div>`;
+    }
+    renderParamsListInner(data, item, container);
   };
 
+  // 先用 inspect 已带的本地信息秒开样本段，避免接口返回前空白
+  const initialSampleHost = container.querySelector('#tr-sample-host');
+  if (initialSampleHost) {
+    initialSampleHost.innerHTML = renderSampleSectionCard(item._trData || {}, info, a);
+    bindSampleEvents(initialSampleHost, info, a);
+  }
+
   if (item._trData && item._trDataRef === info) {
-    renderLoaded(item._trData);
+    paintAll(item._trData);
     return;
   }
-  host.innerHTML = `
-    <div class="card tr-loading-card"><div class="spinner"></div><div class="muted small">正在读取内嵌训练参数…</div></div>
-  `;
+
+  const paramsHost = container.querySelector('#tr-params-host');
+  if (paramsHost) {
+    paramsHost.innerHTML = `<div class="inset-panel tr-loading-inline"><span class="spinner"></span><span class="small muted">正在读取内嵌训练参数…</span></div>`;
+  }
   try {
     const data = await api('training/get', { path: item.path });
     item._trData = data;
     item._trDataRef = info;
-    renderLoaded(data);
+    paintAll(data);
   } catch (e) {
-    if (!isViewAlive(item, host, 'training') || item._trSection !== 'params') return;
-    host.innerHTML = `<div class="card"><div class="small muted" style="color:var(--orange-text);">读取参数失败：${escapeHtml(e.message || String(e))}</div></div>`;
+    if (!isViewAlive(item, container, 'training')) return;
+    const ph = container.querySelector('#tr-params-host');
+    if (ph) ph.innerHTML = `<div class="empty-inline small text-warn">读取参数失败：${escapeHtml(e.message || String(e))}</div>`;
   }
 }
 
-// ---------------- 训练与标签 主入口 ----------------
+function renderFallbackMetaGroups(info, a, listHost) {
+  if (!listHost) return;
+  listHost.innerHTML = '';
+}
+
+// ---------------- 训练 主入口（吸顶分段导航 + 三段纵向流） ----------------
 export function renderTrainingView(container, item, ctx) {
-  if (item._trSection !== 'params' && item._trSection !== 'tags') item._trSection = 'params';
-  const sec = item._trSection;
+  const info = item.info || {};
+  const a = info.analysis || {};
+  const hasSampleHint = !!(
+    cleanCommentText(info, a) ||
+    extractTriggers(info, a).length ||
+    (a.sample_scale && (a.sample_scale.images !== null && a.sample_scale.images !== undefined || (a.sample_scale.subsets || []).length))
+  );
+  let sec = ['params', 'sample', 'tags'].includes(item._trSection) ? item._trSection : 'params';
+  if (sec === 'sample' && !hasSampleHint && item._trSection !== 'sample') sec = 'params';
+  item._trSection = sec;
 
   container.innerHTML = `
-    <div class="view-subseg-bar">
-      <div class="segmented seg-sm">
-        <button type="button" class="seg-btn ${sec === 'params' ? 'active' : ''}" data-tr-subseg="params">超参与样本</button>
-        <button type="button" class="seg-btn ${sec === 'tags' ? 'active' : ''}" data-tr-subseg="tags">标签统计</button>
+    <div class="tr-page">
+      <div class="tr-anchor-bar" id="tr-anchor-bar">
+        <div class="tr-anchor-nav" role="tablist" aria-label="训练分段导航">
+          <button type="button" class="tr-anchor-btn ${sec === 'params' ? 'active' : ''}" data-tr-subseg="params" role="tab" aria-selected="${sec === 'params'}">核心参数</button>
+          <button type="button" class="tr-anchor-btn ${sec === 'sample' ? 'active' : ''}" data-tr-subseg="sample" role="tab" aria-selected="${sec === 'sample'}" id="tr-anchor-sample" ${!hasSampleHint ? 'hidden' : ''}>样本与子集</button>
+          <button type="button" class="tr-anchor-btn ${sec === 'tags' ? 'active' : ''}" data-tr-subseg="tags" role="tab" aria-selected="${sec === 'tags'}">标签统计</button>
+        </div>
       </div>
+      <section class="tr-section" id="tr-sec-params" data-tr-sec="params">
+        <div id="tr-core-host"></div>
+        <div id="tr-params-host"></div>
+      </section>
+      <section class="tr-section" id="tr-sec-sample" data-tr-sec="sample" ${hasSampleHint ? '' : 'hidden'}>
+        <div id="tr-sample-host"></div>
+      </section>
+      <section class="tr-section" id="tr-sec-tags" data-tr-sec="tags">
+        <div id="tr-tags-host"></div>
+      </section>
     </div>
-    <div id="tr-subseg-body"></div>
   `;
+
+  let tagsMounted = false;
+  let io = null;
+  let scrollTimer = null;
+  let clickLockUntil = 0;
+  const scroller = document.getElementById('content-scroll') || document.documentElement;
+
+  const ensureTagsMounted = () => {
+    if (tagsMounted) return;
+    const host = container.querySelector('#tr-tags-host');
+    if (!host || !host.isConnected) return;
+    tagsMounted = true;
+    renderTagStatsPanel(host, item);
+  };
+
+  const setActiveAnchor = (key) => {
+    item._trSection = key;
+    container.querySelectorAll('[data-tr-subseg]').forEach(b => {
+      const on = b.getAttribute('data-tr-subseg') === key;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  };
 
   container.querySelectorAll('[data-tr-subseg]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const next = btn.getAttribute('data-tr-subseg');
-      if (next && next !== item._trSection) {
-        item._trSection = next;
-        renderTrainingView(container, item, ctx);
+      const key = btn.getAttribute('data-tr-subseg');
+      if (!key) return;
+      if (key === 'tags') ensureTagsMounted();
+      setActiveAnchor(key);
+      clickLockUntil = performance.now() + 700;
+      const target = container.querySelector(`#tr-sec-${key}`);
+      const reduce = !!state.config.reduceMotion || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      if (target) {
+        try { target.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' }); }
+        catch (_) { target.scrollIntoView(); }
       }
     });
   });
 
-  const body = container.querySelector('#tr-subseg-body');
-  if (sec === 'tags') {
-    renderTagStatsPanel(body, item);
-  } else {
-    renderTrainingParamsSubseg(body, item, ctx);
+  const onScroll = () => {
+    if (!container.isConnected || !container.querySelector('#tr-anchor-bar')) {
+      scroller.removeEventListener('scroll', onScroll);
+      if (io) { io.disconnect(); io = null; }
+      return;
+    }
+    if (performance.now() < clickLockUntil) return;
+    if (scrollTimer) return;
+    scrollTimer = setTimeout(() => {
+      scrollTimer = null;
+      if (!container.isConnected) return;
+      const bar = container.querySelector('#tr-anchor-bar');
+      const barBottom = bar ? bar.getBoundingClientRect().bottom : 0;
+      let current = 'params';
+      for (const key of ['params', 'sample', 'tags']) {
+        const secEl = container.querySelector(`#tr-sec-${key}`);
+        if (!secEl || secEl.hidden) continue;
+        if (secEl.getBoundingClientRect().top <= barBottom + 40) current = key;
+      }
+      if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48) {
+        current = 'tags';
+      }
+      if (current !== item._trSection) setActiveAnchor(current);
+    }, 80);
+  };
+  scroller.addEventListener('scroll', onScroll, { passive: true });
+
+  if ('IntersectionObserver' in window) {
+    io = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) ensureTagsMounted();
+    }, { root: scroller === document.documentElement ? null : scroller, rootMargin: '160px 0px' });
+    const tagsSec = container.querySelector('#tr-sec-tags');
+    if (tagsSec) io.observe(tagsSec);
   }
+
+  if (sec === 'tags') {
+    ensureTagsMounted();
+    requestAnimationFrame(() => {
+      if (!container.isConnected) return;
+      const t = container.querySelector('#tr-sec-tags');
+      if (t) {
+        clickLockUntil = performance.now() + 350;
+        t.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }
+    });
+  }
+
+  renderTrainingParamsSections(container, item, ctx);
 }
 
 // ============================ 权重与对比 ============================
@@ -486,11 +646,11 @@ function renderEnergyCurveSvg(curve) {
   const yTicks = [0, 25, 50, 75, 100];
   const xTicks = [1, 8, 16, 24, 32];
   return `
-    <svg viewBox="0 0 ${W} ${H}" class="weight-svg-chart" preserveAspectRatio="xMidYMid meet" style="width:100%;height:auto;display:block;" aria-label="主成分累积能量占比">
+    <svg viewBox="0 0 ${W} ${H}" class="weight-svg-chart" preserveAspectRatio="xMidYMid meet" aria-label="主成分累积能量占比">
       <defs>
         <linearGradient id="wEnergyFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#0071E3" stop-opacity="0.22"/>
-          <stop offset="100%" stop-color="#0071E3" stop-opacity="0.01"/>
+          <stop offset="0%" class="energy-stop-start"/>
+          <stop offset="100%" class="energy-stop-end"/>
         </linearGradient>
       </defs>
       ${yTicks.map(t => {
@@ -503,8 +663,8 @@ function renderEnergyCurveSvg(curve) {
         return `<text x="${x}" y="${H - 7}" text-anchor="middle" class="chart-axis-text">${k}</text>`;
       }).join('')}
       <path d="${areaPath}" fill="url(#wEnergyFill)"/>
-      <path d="${linePath}" fill="none" stroke="#0071E3" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-      ${[0, Math.floor(pts.length / 2), pts.length - 1].filter((v, i, a) => v >= 0 && a.indexOf(v) === i).map(i => `<circle cx="${pts[i][0].toFixed(1)}" cy="${pts[i][1].toFixed(1)}" r="3.2" fill="#0071E3"/>`).join('')}
+      <path d="${linePath}" class="chart-stroke-accent" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      ${[0, Math.floor(pts.length / 2), pts.length - 1].filter((v, i, a) => v >= 0 && a.indexOf(v) === i).map(i => `<circle cx="${pts[i][0].toFixed(1)}" cy="${pts[i][1].toFixed(1)}" r="3.2" class="chart-fill-accent"/>`).join('')}
     </svg>
   `;
 }
@@ -517,14 +677,14 @@ function renderHistogramSvg(bins) {
   const maxC = Math.max(1, ...bins.map(b => b.count || 0));
   const bw = iw / bins.length;
   return `
-    <svg viewBox="0 0 ${W} ${H}" class="weight-svg-chart" preserveAspectRatio="none" aria-label="DoRA 缩放分布">
+    <svg viewBox="0 0 ${W} ${H}" class="weight-svg-chart" preserveAspectRatio="xMidYMid meet" aria-label="DoRA 缩放分布">
       <line x1="${padL}" y1="${padT + ih}" x2="${W - padR}" y2="${padT + ih}" class="chart-grid-line"/>
       ${bins.map((b, i) => {
         const bh = (b.count || 0) / maxC * ih;
         const x = padL + i * bw + 1.2;
         const y = padT + ih - bh;
         const tip = `${Number(b.lo).toPrecision(4)} ~ ${Number(b.hi).toPrecision(4)}：${b.count}`;
-        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2.4).toFixed(1)}" height="${Math.max(1, bh).toFixed(1)}" rx="2" fill="#0071E3" fill-opacity="0.78"><title>${escapeHtml(tip)}</title></rect>`;
+        return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(1, bw - 2.4).toFixed(1)}" height="${Math.max(1, bh).toFixed(1)}" rx="2" class="chart-bar-accent"><title>${escapeHtml(tip)}</title></rect>`;
       }).join('')}
       <text x="${padL}" y="${H - 9}" text-anchor="start" class="chart-axis-text">${Number(bins[0].lo).toPrecision(3)}</text>
       <text x="${(W - padR)}" y="${H - 9}" text-anchor="end" class="chart-axis-text">${Number(bins[bins.length - 1].hi).toPrecision(3)}</text>
@@ -534,7 +694,7 @@ function renderHistogramSvg(bins) {
 }
 
 function isWeightsEnergyAlive(item, root) {
-  return isViewAlive(item, root, 'weights') && item._wSection === 'energy';
+  return isViewAlive(item, root, 'weights');
 }
 
 function renderWeightsEnergy(item, ctx, root) {
@@ -550,10 +710,23 @@ function renderWeightsEnergy(item, ctx, root) {
     <div class="card tr-loading-card"><div class="spinner"></div><div class="muted small">正在读取权重张量统计…</div></div>
   `;
 
-  Promise.all([
-    fetchWeightRoute(item, 'weights/overview', '_wOvState'),
-    fetchWeightRoute(item, 'weights/energy', '_wEnState'),
-  ]).then(([ov, energy]) => {
+  if (!item._wFullPromise || item._wFullRef !== item.info) {
+    item._wFullRef = item.info;
+    item._wFullPromise = api('weights/full', { path: item.path }).then(res => {
+      const ov = (res && res.overview) ? res.overview : { ok: false, available: false, error: '权重概览为空' };
+      const en = (res && res.energy) ? res.energy : { ok: false, available: false, error: '能量统计为空' };
+      item._wOvState = { status: 'done', ref: item.info, data: ov };
+      item._wEnState = { status: 'done', ref: item.info, data: en };
+      return [ov, en];
+    }).catch(async () => {
+      return Promise.all([
+        fetchWeightRoute(item, 'weights/overview', '_wOvState'),
+        fetchWeightRoute(item, 'weights/energy', '_wEnState'),
+      ]);
+    });
+  }
+
+  item._wFullPromise.then(([ov, energy]) => {
     if (!isWeightsEnergyAlive(item, root)) return;
     renderWeightsEnergyMerged(ov, energy, item, ctx, root);
   });
@@ -574,25 +747,25 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
 
     summaryHtml = `
       <div class="card" id="w-summary-card">
-        <div class="card-header" style="margin-bottom:10px;">
+        <div class="card-header">
           <h3 class="card-title"><span class="card-title-icon">${icon('box', 16)}</span>权重概览</h3>
-          <div class="flex wrap gap-6" style="gap:4px;">
-            ${flags.slice(0, 5).map(f => `<span class="struct-flag" style="font-size:11px;">${escapeHtml(f)}</span>`).join('')}
+          <div class="flex wrap gap-4">
+            ${flags.slice(0, 5).map(f => `<span class="struct-flag">${escapeHtml(f)}</span>`).join('')}
           </div>
         </div>
-        <div class="w-stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));">
-          <div class="w-stat-box" title="占总参数 ${numText((ov.down_ratio || 0) + (ov.up_ratio || 0), 2)}%"><div class="tiny tertiary">LoRA 参数量</div><div class="w-stat-val mono">${escapeHtml(ov.adapter_param_text || '—')}</div></div>
-          <div class="w-stat-box" title="${numText(ov.non_main_rank_count || 0)} 个非主秩模块"><div class="tiny tertiary">主 Rank</div><div class="w-stat-val mono">${ov.rank ?? '—'}</div></div>
-          <div class="w-stat-box" title="down ${numText(pr.down_count)} / up ${numText(pr.up_count)}"><div class="tiny tertiary">已配对模块</div><div class="w-stat-val mono">${numText(pr.paired_count)}</div></div>
-          <div class="w-stat-box" title="${escapeAttr(rs.effective_kind || '')}"><div class="tiny tertiary">等效缩放</div><div class="w-stat-val mono">${rs.effective_scale !== null && rs.effective_scale !== undefined ? numText(rs.effective_scale, 6) : '—'}</div></div>
+        <div class="w-stat-grid">
+          <div class="w-stat-box stat-box" title="占总参数 ${numText((ov.down_ratio || 0) + (ov.up_ratio || 0), 2)}%"><div class="tiny tertiary">LoRA 参数量</div><div class="w-stat-val mono">${escapeHtml(ov.adapter_param_text || '—')}</div></div>
+          <div class="w-stat-box stat-box" title="${numText(ov.non_main_rank_count || 0)} 个非主秩模块"><div class="tiny tertiary">主 Rank</div><div class="w-stat-val mono">${ov.rank ?? '—'}</div></div>
+          <div class="w-stat-box stat-box" title="down ${numText(pr.down_count)} / up ${numText(pr.up_count)}"><div class="tiny tertiary">已配对模块</div><div class="w-stat-val mono">${numText(pr.paired_count)}</div></div>
+          <div class="w-stat-box stat-box" title="${escapeAttr(rs.effective_kind || '')}"><div class="tiny tertiary">等效缩放</div><div class="w-stat-val mono">${rs.effective_scale !== null && rs.effective_scale !== undefined ? numText(rs.effective_scale, 6) : '—'}</div></div>
         </div>
         ${dtypes.length ? `
           <div class="mt-12">
             <div class="dtype-stack-bar">
-              ${dtypes.map((d, i) => `<div class="dtype-seg dtype-c-${i % 5}" style="width:${Math.max(0, d.params_ratio)}%;" title="${escapeAttr(`${d.dtype}：${d.params_ratio}%`)}"></div>`).join('')}
+              ${dtypes.map((d, i) => `<div class="dtype-seg dtype-c-${i % 5}" style="--w:${Math.max(0, d.params_ratio)}%;" title="${escapeAttr(`${d.dtype}：${d.params_ratio}%`)}"></div>`).join('')}
             </div>
-            <div class="flex wrap gap-8 mt-8" style="gap:10px;">
-              ${dtypes.map((d, i) => `<span class="tiny tertiary" style="display:inline-flex;align-items:center;gap:4px;"><span class="dtype-seg-dot dtype-c-${i % 5}" style="width:7px;height:7px;border-radius:50%;display:inline-block;"></span><span class="mono">${escapeHtml(d.dtype)} ${numText(d.params_ratio, 1)}%</span></span>`).join('')}
+            <div class="flex wrap mt-8 gap-10">
+              ${dtypes.map((d, i) => `<span class="dtype-legend-item tiny tertiary"><span class="dtype-seg-dot dtype-c-${i % 5}"></span><span class="mono">${escapeHtml(d.dtype)} ${numText(d.params_ratio, 1)}%</span></span>`).join('')}
             </div>
           </div>
         ` : ''}
@@ -619,9 +792,9 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
     const p80 = curve.find(pt => Number(pt.pct) >= 80);
     energyCurveHtml = `
       <div class="card" id="w-energy-curve-card">
-        <div class="card-header" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+        <div class="card-header wrap gap-8">
           <h3 class="card-title"><span class="card-title-icon">${icon('sparkles', 16)}</span>主成分能量分布</h3>
-          <div class="flex wrap tiny mono muted" style="gap:10px;align-items:center;">
+          <div class="flex wrap items-center tiny mono muted gap-10">
             <span>Top1 <b>${s.top1_pct !== null && s.top1_pct !== undefined ? s.top1_pct + '%' : '—'}</b></span>
             <span>Top8 <b>${s.top8_pct !== null && s.top8_pct !== undefined ? s.top8_pct + '%' : '—'}</b></span>
             <span>50% 能量 <b>${p50 ? p50.k : '—'}</b> 维</span>
@@ -629,7 +802,7 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
             ${energy.truncated ? `<span class="tertiary">（统计 ${numText(energy.analyzed_modules)} / ${numText(energy.down_modules_total)} 模块）</span>` : ''}
           </div>
         </div>
-        ${curve.length >= 2 ? renderEnergyCurveSvg(curve) : '<div class="tiny tertiary">矩阵范数为 0 或模块不足，未生成能量曲线。</div>'}
+        ${curve.length >= 2 ? renderEnergyCurveSvg(curve) : '<div class="empty-inline tiny tertiary">矩阵范数为 0 或模块不足，未生成能量曲线。</div>'}
       </div>
     `;
   } else if (energy && energy.error) {
@@ -668,7 +841,7 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
     foldsHtml += `
       <details class="fold-card w-fold-card">
         <summary><span>未配对模块（仅 down ${numText(pr.unpaired_down_count)} / 仅 up ${numText(pr.unpaired_up_count)}）</span></summary>
-        <div class="fold-content tiny mono" style="line-height:1.7;word-break:break-all;">
+        <div class="fold-content tiny mono w-unpaired-list">
           ${(pr.unpaired_down || []).length ? `<div>仅 down：${pr.unpaired_down.map(escapeHtml).join('、')}</div>` : ''}
           ${(pr.unpaired_up || []).length ? `<div class="mt-4">仅 up：${pr.unpaired_up.map(escapeHtml).join('、')}</div>` : ''}
         </div>
@@ -679,7 +852,7 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
     foldsHtml += `
       <details class="fold-card w-fold-card">
         <summary><span>游离张量与附加权重（${numText(fl.count)} 个 · ${numText(fl.total_params)} 参数）</span></summary>
-        <div class="fold-content tr-dataset-table-wrap" style="max-height:300px;overflow:auto;">
+        <div class="fold-content tr-dataset-table-wrap w-float-table-wrap">
           <table class="tr-mini-table">
             <thead><tr><th>张量名称</th><th>类型</th><th>形状</th><th>精度</th><th>参数量</th></tr></thead>
             <tbody>${fl.items.map(x => `<tr>
@@ -699,9 +872,9 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
       <details class="fold-card w-fold-card" id="dora-scale-details">
         <summary><span>DoRA Scale 分布（${numText(ds.tensor_count)} 个缩放张量）</span></summary>
         <div class="fold-content">
-          <div class="w-stat-grid" style="grid-template-columns:repeat(6,minmax(0,1fr));">
+          <div class="w-stat-grid w-dora-stat-grid">
             ${[['均值', 'mean'], ['中位数', 'median'], ['标准差', 'std'], ['最小值', 'min'], ['最大值', 'max'], ['样本数', 'count']].map(([lb, k]) => `
-              <div class="w-stat-box" style="padding:10px;"><div class="tiny tertiary">${lb}</div><div class="mono" style="font-size:15px;font-weight:600;margin-top:4px;">${numText(ds.stats && ds.stats[k], 6)}</div></div>
+              <div class="w-stat-box stat-box"><div class="tiny tertiary">${lb}</div><div class="mono w-stat-val">${numText(ds.stats && ds.stats[k], 6)}</div></div>
             `).join('')}
           </div>
           <div class="mt-12">${renderHistogramSvg(ds.bins)}</div>
@@ -725,7 +898,7 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
     ${hasModules ? `
       <div class="card" id="w-module-table-card">
         <div class="card-header w-mod-head-bar">
-          <h3 class="card-title" style="margin:0;">模块明细</h3>
+          <h3 class="card-title">模块明细</h3>
           <div class="w-mod-toolbar">
             <div class="search-box w-mod-search-box">
               <span class="search-icon">${icon('search', 13)}</span>
@@ -743,11 +916,11 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
             <thead>
               <tr id="w-mod-thead-row">
                 <th data-wsort="module" class="w-sort-th">模块名 <span class="w-sort-arrow"></span></th>
-                <th style="width:130px;">分组</th>
-                <th data-wsort="rank" class="w-sort-th" style="width:74px;text-align:right;">Rank <span class="w-sort-arrow"></span></th>
-                <th data-wsort="rms" class="w-sort-th" style="width:100px;text-align:right;">RMS <span class="w-sort-arrow"></span></th>
-                <th data-wsort="frobenius" class="w-sort-th" style="width:120px;text-align:right;">Frobenius <span class="w-sort-arrow"></span></th>
-                <th style="width:86px;">状态</th>
+                <th class="w-col-group">分组</th>
+                <th data-wsort="rank" class="w-sort-th num-col w-col-rank">Rank <span class="w-sort-arrow"></span></th>
+                <th data-wsort="rms" class="w-sort-th num-col w-col-rms">RMS <span class="w-sort-arrow"></span></th>
+                <th data-wsort="frobenius" class="w-sort-th num-col w-col-fro">Frobenius <span class="w-sort-arrow"></span></th>
+                <th class="w-col-status">状态</th>
               </tr>
             </thead>
             <tbody id="w-mod-tbody"></tbody>
@@ -798,19 +971,19 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
       const mm = mismatchMap.get(r.module);
       return `<tr>
         <td class="mono small w-mod-name-cell" title="${escapeAttr(r.module)}">${escapeHtml(r.module)}</td>
-        <td class="small muted" style="white-space:nowrap;">${escapeHtml(r.group_label || r.group || '—')}</td>
-        <td class="mono" style="text-align:right;white-space:nowrap;">${numText(r.rank)}</td>
-        <td class="mono" style="text-align:right;white-space:nowrap;">${numText(r.rms, 6)}</td>
-        <td class="mono" style="text-align:right;white-space:nowrap;">${numText(r.frobenius, 4)}</td>
-        <td style="white-space:nowrap;">${mm ? `<span class="badge badge-apricot" style="font-size:10.5px;" title="${escapeAttr(mm.reason || '维度不一致')}">维度异常</span>` : '<span class="tiny tertiary">—</span>'}</td>
+        <td class="small muted text-nowrap" title="${escapeAttr(r.group_label || r.group || '')}">${escapeHtml(r.group_label || r.group || '—')}</td>
+        <td class="mono num-col tabular text-nowrap">${numText(r.rank)}</td>
+        <td class="mono num-col tabular text-nowrap">${numText(r.rms, 6)}</td>
+        <td class="mono num-col tabular text-nowrap">${numText(r.frobenius, 4)}</td>
+        <td class="text-nowrap">${mm ? `<span class="badge badge-apricot" title="${escapeAttr(mm.reason || '维度不一致')}">维度异常</span>` : '<span class="tiny tertiary">—</span>'}</td>
       </tr>`;
-    }).join('') || `<tr><td colspan="6" class="small muted" style="text-align:center;padding:18px;">没有匹配的模块</td></tr>`;
+    }).join('') || `<tr><td colspan="6" class="small muted table-empty-cell">没有匹配的模块</td></tr>`;
 
     if (countEl) countEl.textContent = `${filtered.length} / ${energyRows.length}`;
     root.querySelectorAll('#w-mod-thead-row th.w-sort-th').forEach(th => {
       const key = th.getAttribute('data-wsort');
       const arrow = th.querySelector('.w-sort-arrow');
-      if (arrow) arrow.textContent = key === sortBy ? (dir === 1 ? '↑' : '↓') : '';
+      if (arrow) arrow.innerHTML = key === sortBy ? icon(dir === 1 ? 'arrow-up' : 'arrow-down', 13) : '';
       th.classList.toggle('active-sort', key === sortBy);
     });
   };
@@ -843,197 +1016,6 @@ function renderWeightsEnergyMerged(ov, energy, item, ctx, root) {
 }
 
 export function renderWeightsView(container, item, ctx) {
-  if (item._wSection !== 'energy' && item._wSection !== 'compare') item._wSection = 'energy';
-  const sec = item._wSection;
-
-  container.innerHTML = `
-    <div class="view-subseg-bar">
-      <div class="segmented seg-sm">
-        <button type="button" class="seg-btn ${sec === 'energy' ? 'active' : ''}" data-w-subseg="energy">能量与结构</button>
-        <button type="button" class="seg-btn ${sec === 'compare' ? 'active' : ''}" data-w-subseg="compare">两版权重对比</button>
-      </div>
-    </div>
-    <div id="w-subseg-body"></div>
-  `;
-
-  container.querySelectorAll('[data-w-subseg]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const next = btn.getAttribute('data-w-subseg');
-      if (next && next !== item._wSection) {
-        item._wSection = next;
-        renderWeightsView(container, item, ctx);
-      }
-    });
-  });
-
-  const body = container.querySelector('#w-subseg-body');
-  if (sec === 'compare') {
-    renderCompareSection(item, ctx, body);
-  } else {
-    renderWeightsEnergy(item, ctx, body);
-  }
-}
-
-// ---------------- 两版权重对比 ----------------
-export function renderCompareSection(item, ctx, root) {
-  const candidates = (state.order || [])
-    .filter(p => p && p.toLowerCase().endsWith('.safetensors'))
-    .map(p => state.items.get(p))
-    .filter(it => it && it.info)
-    .map(it => ({
-      path: it.path,
-      name: it.info.name || baseName(it.path),
-      fam: (it.info.analysis && it.info.analysis.base_family) || '',
-      arch: (it.info.analysis && (it.info.analysis.arch_key || it.info.analysis.arch_family)) || '',
-    }));
-
-  const pickSmartB = (aPath) => {
-    const cur = candidates.find(c => c.path === aPath);
-    const pool = candidates.filter(c => c.path !== aPath);
-    return (
-      (cur && cur.arch && pool.find(c => c.arch === cur.arch)) ||
-      (cur && cur.fam && pool.find(c => c.fam === cur.fam)) ||
-      pool[0] ||
-      null
-    );
-  };
-
-  if (item._wcA && !candidates.some(c => c.path === item._wcA)) item._wcA = '';
-  if (item._wcB && !candidates.some(c => c.path === item._wcB)) item._wcB = '';
-  let pathA = item._wcA || item.path;
-  if (item._wcB === pathA) item._wcB = '';
-  if (!item._wcB) {
-    const best = pickSmartB(pathA);
-    item._wcB = best ? best.path : '';
-  }
-  const pathB = item._wcB;
-
-  const optHtml = (sel) => candidates.map(c => `<option value="${escapeAttr(c.path)}" ${c.path === sel ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
-
-  root.innerHTML = `
-    <div class="card">
-      ${candidates.length < 2 ? `
-        <div class="tiny muted">队列中少于 2 个 safetensors 模型，先导入另一版本后再对比。</div>
-      ` : `
-        <div class="wc-pick-bar">
-          <div class="wc-pick-item">
-            <span class="tiny tertiary">A</span>
-            <select class="input input-sm mono" id="wc-select-a" title="基准模型 A">${optHtml(pathA)}</select>
-          </div>
-          <div class="wc-pick-item">
-            <span class="tiny tertiary">B</span>
-            <select class="input input-sm mono" id="wc-select-b" title="对照模型 B">${optHtml(pathB)}</select>
-          </div>
-        </div>
-        <div id="wc-result-area" class="mt-12"></div>
-      `}
-    </div>
-  `;
-
-  if (candidates.length < 2) return;
-
-  const area = root.querySelector('#wc-result-area');
-  const run = async () => {
-    const a = root.querySelector('#wc-select-a')?.value || pathA;
-    const b = root.querySelector('#wc-select-b')?.value || pathB;
-    item._wcA = a;
-    item._wcB = b;
-    if (!a || !b || a === b) {
-      if (area) area.innerHTML = '<div class="tiny muted">A 与 B 需选择两个不同的模型文件。</div>';
-      return;
-    }
-    const key = `${a}::${b}`;
-    const cached = item._wcResultCache && item._wcResultCache.key === key ? item._wcResultCache.data : null;
-    if (cached) {
-      renderCompareResult(cached, area);
-      return;
-    }
-    area.innerHTML = `<div class="tr-loading-card"><div class="spinner"></div><div class="muted small">正在计算余弦相似度与相对 L2…</div></div>`;
-    try {
-      const res = await api('weights/compare', { path_a: a, path_b: b });
-      if (!item._wcResultCache || item._wcResultCache.key !== key) {
-        item._wcResultCache = { key, data: res };
-      }
-      if (area.isConnected && state.activePath === item.path) {
-        const ta = root.querySelector('#wc-result-area') || area;
-        renderCompareResult(res, ta);
-      }
-    } catch (e) {
-      const ta = root.querySelector('#wc-result-area') || area;
-      if (ta && ta.isConnected) ta.innerHTML = `<div class="tiny muted">对比失败：${escapeHtml(e.message || String(e))}</div>`;
-    }
-  };
-
-  root.querySelector('#wc-select-a')?.addEventListener('change', (e) => {
-    const aVal = e.target.value;
-    const bSel = root.querySelector('#wc-select-b');
-    if (bSel && bSel.value === aVal) {
-      const best = pickSmartB(aVal);
-      if (best) bSel.value = best.path;
-    }
-    run();
-  });
-  root.querySelector('#wc-select-b')?.addEventListener('change', run);
-  run();
-}
-
-function renderCompareResult(res, area) {
-  if (!area) return;
-  if (!res || res.available === false || res.ok === false) {
-    area.innerHTML = `<div class="tiny muted">${escapeHtml((res && res.error) || '无法对比这两个文件。')}</div>`;
-    return;
-  }
-  const ov = res.overall || {};
-  area.innerHTML = `
-    <div class="w-stat-grid">
-      <div class="w-stat-box"><div class="tiny tertiary">参与对比张量</div><div class="w-stat-val mono">${numText(res.compared_count)}</div></div>
-      <div class="w-stat-box"><div class="tiny tertiary">相同 / 变化</div><div class="w-stat-val mono">${numText(res.identical_count)} / ${numText(res.changed_count)}</div></div>
-      <div class="w-stat-box"><div class="tiny tertiary">平均余弦相似度</div><div class="w-stat-val mono">${numText(ov.mean_cosine, 6)}</div></div>
-      <div class="w-stat-box"><div class="tiny tertiary">平均相对 L2</div><div class="w-stat-val mono">${numText(ov.mean_rel_l2, 6)}</div></div>
-    </div>
-    ${!res.compared_count ? `<div class="tiny muted mt-8">两文件间没有同名且形状一致的矩阵张量。</div>` : ''}
-
-    ${res.group_stats && res.group_stats.length ? `
-      <div class="mt-12">
-        <div class="small" style="font-weight:600;margin-bottom:8px;">按模块组汇总</div>
-        <div class="tr-dataset-table-wrap">
-          <table class="tr-mini-table">
-            <thead><tr><th>模块分组</th><th>张量数</th><th>平均余弦相似度</th><th>平均相对 L2</th></tr></thead>
-            <tbody>
-              ${res.group_stats.map(g => `<tr><td>${escapeHtml(g.label || g.group)}</td><td class="mono">${numText(g.count)}</td><td class="mono">${numText(g.mean_cosine, 6)}</td><td class="mono">${numText(g.mean_rel_l2, 6)}</td></tr>`).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    ` : ''}
-
-    ${res.top_changes && res.top_changes.length ? `
-      <div class="mt-16">
-        <div class="small" style="font-weight:600;margin-bottom:8px;">变化最大的 20 个张量</div>
-        <div class="tr-dataset-table-wrap" style="max-height:360px;overflow:auto;">
-          <table class="tr-mini-table">
-            <thead><tr><th>张量名称</th><th style="width:11%;">分组</th><th style="width:11%;text-align:right;">余弦相似度</th><th style="width:10%;text-align:right;">相对 L2</th><th style="width:10%;text-align:right;">A 幅度</th><th style="width:10%;text-align:right;">B 幅度</th></tr></thead>
-            <tbody>
-              ${res.top_changes.map(t => `<tr>
-                <td class="mono small" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:460px;" title="${escapeAttr(t.name)}">${escapeHtml(shortText(t.name, 90))}${t.sampled ? ' <span class="tiny tertiary">(抽样)</span>' : ''}</td>
-                <td class="small muted" style="white-space:nowrap;">${escapeHtml(t.group_label || t.group)}</td>
-                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.cosine, 6)}</td>
-                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.rel_l2, 6)}</td>
-                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.rms_a, 5)}</td>
-                <td class="mono small" style="text-align:right;white-space:nowrap;">${numText(t.rms_b, 5)}</td>
-              </tr>`).join('')}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    ` : ''}
-
-    ${(res.shape_mismatch_count > 0 || res.only_in_a_count > 0 || res.only_in_b_count > 0) ? `
-      <div class="mt-12 kv-mini-table">
-        ${res.shape_mismatch_count > 0 ? `<div class="kv-row"><span class="kv-key">形状不同的同名张量</span><span class="kv-val mono">${numText(res.shape_mismatch_count)} 个</span></div>` : ''}
-        ${res.only_in_a_count > 0 ? `<div class="kv-row"><span class="kv-key">仅 A 含有的张量</span><span class="kv-val mono">${numText(res.only_in_a_count)} 个</span></div>` : ''}
-        ${res.only_in_b_count > 0 ? `<div class="kv-row"><span class="kv-key">仅 B 含有的张量</span><span class="kv-val mono">${numText(res.only_in_b_count)} 个</span></div>` : ''}
-      </div>
-    ` : ''}
-  `;
+  // 权重页只保留当前模型结构能量直出；两版权重对比已并入顶栏对比弹窗
+  renderWeightsEnergy(item, ctx, container);
 }

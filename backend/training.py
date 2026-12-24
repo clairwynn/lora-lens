@@ -199,9 +199,33 @@ def fmt_compare(v: Any) -> str:
     return str(v).strip()
 
 
+_EXTRA_LABELS = {
+    "ss_optimizer_type": "优化器", "optimizer_type": "优化器",
+    "ss_train_batch_size": "训练批大小 (Batch Size)", "train_batch_size": "训练批大小 (Batch Size)",
+    "ss_learning_rate": "主学习率", "learning_rate": "主学习率",
+    "ss_max_train_steps": "最大训练步数", "max_train_steps": "最大训练步数",
+    "ss_num_epochs": "计划训练轮数 (Epoch)", "num_epochs": "计划训练轮数 (Epoch)",
+    "ss_network_dim": "网络维度 (Rank / Dim)", "network_dim": "网络维度 (Rank / Dim)",
+    "ss_network_alpha": "网络缩放系数 Alpha", "network_alpha": "网络缩放系数 Alpha",
+    "ss_resolution": "训练分辨率", "resolution": "训练分辨率",
+    "ss_mixed_precision": "混合精度", "mixed_precision": "混合精度",
+    "ss_full_fp16": "全 FP16 训练", "full_fp16": "全 FP16 训练",
+    "ss_bf16": "BF16 训练", "bf16": "BF16 训练",
+    "ss_gradient_checkpointing": "梯度检查点", "gradient_checkpointing": "梯度检查点",
+    "ss_lr_scheduler": "学习率调度器", "lr_scheduler": "学习率调度器",
+    "ss_lr_warmup_steps": "预热步数", "lr_warmup_steps": "预热步数",
+    "ss_unet_lr": "UNet 学习率", "unet_lr": "UNet 学习率",
+    "ss_text_encoder_lr": "文本编码器学习率", "text_encoder_lr": "文本编码器学习率",
+    "ss_seed": "随机种子", "seed": "随机种子",
+    "ss_output_name": "输出模型名", "output_name": "输出模型名",
+}
+
+
 def label_for_key(k: str) -> str:
     if k in FIELD_LABELS:
         return FIELD_LABELS[k]
+    if k in _EXTRA_LABELS:
+        return _EXTRA_LABELS[k]
     # ss_xxx_yyy 兜底可读名
     if k.startswith("ss_"):
         tail = k[3:].replace("_", " ")

@@ -174,6 +174,8 @@ def _clean_html(raw_html: str) -> str:
     out: list[str] = []
     blank = False
     for ln in lines:
+        if ln and ln.lower() in ("none", "null", "nil"):
+            continue
         if ln:
             out.append(ln)
             blank = False
@@ -254,6 +256,35 @@ def _normalize_civitai(
     tags = model_data.get("tags") or []
     model_nsfw = bool(model_data.get("nsfw") or version_data.get("model", {}).get("nsfw"))
 
+    # 使用许可与权限（仅新查询写入；老缓存无此字段时前端静默不显示，不触发重查）
+    v_model = version_data.get("model") if isinstance(version_data.get("model"), dict) else {}
+    perm_raw: dict[str, Any] = {}
+    for pk in ("allowCommercialUse", "allowNoCredit", "allowDerivatives", "allowDifferentLicenses"):
+        val = model_data.get(pk)
+        if val is None:
+            val = v_model.get(pk)
+        if val is not None:
+            perm_raw[pk] = val
+    permissions: dict[str, Any] = {}
+    raw_commercial = perm_raw.get("allowCommercialUse")
+    if isinstance(raw_commercial, (list, tuple)):
+        c_list = [str(x).strip() for x in raw_commercial if str(x or "").strip()]
+        if c_list:
+            permissions["allow_commercial"] = c_list
+    elif raw_commercial is not None and str(raw_commercial).strip():
+        rc = str(raw_commercial).strip()
+        if rc.lower() in ("true", "false"):
+            permissions["allow_commercial"] = ["Sell"] if rc.lower() == "true" else ["None"]
+        else:
+            permissions["allow_commercial"] = [rc]
+    for pk, dst in (
+        ("allowNoCredit", "allow_no_credit"),
+        ("allowDerivatives", "allow_derivatives"),
+        ("allowDifferentLicenses", "allow_different_licenses"),
+    ):
+        if pk in perm_raw:
+            permissions[dst] = bool(perm_raw[pk])
+
     return {
         "source_key": source_key,
         "source_label": source_label,
@@ -272,6 +303,8 @@ def _normalize_civitai(
         "images": images[:12],
         "stats": stats,
         "published_at": (version_data.get("publishedAt") or version_data.get("createdAt") or "")[:10],
+        "model_published_at": (model_data.get("publishedAt") or model_data.get("createdAt") or "")[:10],
+        "permissions": permissions,
         "web_url": web_url,
         "model_nsfw": model_nsfw,
         "used_hash_kind": used_hash_kind,  # sha256 或 autov3

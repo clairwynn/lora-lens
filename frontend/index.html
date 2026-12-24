@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
-  <title>LoRA Lens・透镜</title>
+  <title>LoRA Lens 透镜</title>
   <link rel="icon" type="image/png" href="/assets/icon.png">
   <link rel="stylesheet" href="/css/apple.css">
   <!--LENS_BOOTSTRAP-->
@@ -12,7 +12,7 @@
 <body>
   <div class="app-root">
   <div class="app-shell" id="app-shell">
-    <!-- 左侧毛玻璃侧边栏 -->
+    <!-- 左侧实色侧边栏 -->
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <img src="/assets/icon.png" class="brand-icon" alt="LoRA Lens">
@@ -31,8 +31,8 @@
         </button>
       </div>
 
-      <div class="drop-mini" id="drop-mini">
-        也可直接将文件或文件夹拖入窗口
+      <div class="drop-mini" id="drop-mini" role="button" tabindex="0" title="点击导入模型文件">
+        <span data-icon="plus" data-size="13"></span><span>拖拽文件到窗口，或点击导入</span>
       </div>
 
       <div class="queue-search-wrap">
@@ -48,7 +48,7 @@
           <button type="button" class="seg-mini-btn" data-qgroup-mode="family" title="按底模家族分组">家族</button>
           <button type="button" class="seg-mini-btn" data-qgroup-mode="category" title="按用途分类分组">分类</button>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm queue-more-btn" id="btn-queue-more" title="队列整理与来源文件夹管理" aria-label="队列整理菜单">⋯</button>
+        <button type="button" class="btn btn-ghost queue-more-btn" id="btn-queue-more" title="队列整理与来源文件夹管理" aria-label="队列整理菜单"><span data-icon="more" data-size="15"></span></button>
       </div>
 
       <div class="queue-list" id="queue-list" aria-label="模型队列"></div>
@@ -68,11 +68,11 @@
     <main class="main-area">
       <header class="topbar" id="topbar"></header>
       <div class="subbar" id="subbar" hidden>
-        <button type="button" class="subbar-back-btn" id="subbar-back-btn" title="返回上一个模型 (Alt + ←)" aria-label="返回上一个模型">←</button>
+        <button type="button" class="subbar-back-btn" id="subbar-back-btn" title="返回上一个模型 (Alt + ←)" aria-label="返回上一个模型"><span data-icon="chevron-left" data-size="15"></span></button>
         <div class="segmented seg-main" id="main-tabs" role="tablist">
           <button class="seg-btn active" data-tab="overview" role="tab" type="button">概览</button>
-          <button class="seg-btn" data-tab="training" role="tab" type="button">训练与标签</button>
-          <button class="seg-btn" data-tab="weights" role="tab" type="button">权重与对比</button>
+          <button class="seg-btn" data-tab="training" role="tab" type="button">训练</button>
+          <button class="seg-btn" data-tab="weights" role="tab" type="button">权重</button>
           <button class="seg-btn" data-tab="meta" role="tab" type="button">元数据</button>
         </div>
         <div class="subbar-right" id="subbar-right"></div>
@@ -96,7 +96,7 @@
 
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-root" aria-live="polite"></div>
-  <input type="file" id="import-settings-input" accept=".json,application/json" style="display:none">
+  <input type="file" id="import-settings-input" accept=".json,application/json" hidden>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

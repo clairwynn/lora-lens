@@ -907,6 +907,11 @@ def dispatch_api(action: str, body: dict[str, Any]) -> dict[str, Any]:
         st_now = get_queue_state()
         return save_queue_state(order=None, sources=body.get("sources") or [], active_path=st_now.get("active_path"))
 
+    if action == "weights/full":
+        p = body.get("path") or ""
+        if not p or not os.path.isfile(p):
+            raise ValueError(f"文件不存在：{p}")
+        return {"ok": True, "overview": build_weight_overview(p), "energy": analyze_weight_energy(p)}
     if action == "weights/overview":
         p = body.get("path") or ""
         if not p or not os.path.isfile(p):

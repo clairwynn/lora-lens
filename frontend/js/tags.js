@@ -11,7 +11,7 @@ export function renderTagStatsPanel(container, item) {
   const rawItems = Array.isArray(tagsInfo.items) ? tagsInfo.items : [];
 
   if (!tagsInfo.has_tag_frequency || !rawItems.length) {
-    container.innerHTML = `<div class="card tag-stats-empty" id="tag-stats-empty">未内嵌训练标签词频</div>`;
+    container.innerHTML = `<div class="card tag-stats-empty empty-inline" id="tag-stats-empty"><span class="empty-inline-title">未内嵌训练标签词频</span><span class="tiny tertiary">模型文件未记录 <code>ss_tag_frequency</code> 标签统计</span></div>`;
     return;
   }
 
@@ -65,35 +65,37 @@ export function renderTagStatsPanel(container, item) {
   container.innerHTML = `
     <div class="card" id="tag-stats-card">
       <div class="toolbar-row tag-stats-toolbar">
-        <div class="search-box">
-          <span class="search-icon">${icon('search', 14)}</span>
+        <div class="search-box tag-search-grow">
+          <span class="search-icon">${icon('search', 13)}</span>
           <input type="text" id="tag-filter-search" class="input input-sm" placeholder="搜索标签…" value="${escapeAttr(view.search || '')}" autocomplete="off">
         </div>
         ${folders.length > 1 ? `
-          <select id="tag-folder-select" class="input input-sm" title="按内嵌记录的训练子集筛选">
+          <select id="tag-folder-select" class="input input-sm tag-folder-select" title="按内嵌记录的训练子集筛选">
             <option value="*">全部子集 (${folders.length})</option>
             ${folders.map(f => `<option value="${escapeAttr(f.folder)}" ${view.folder === f.folder ? 'selected' : ''}>${escapeHtml(f.basename || f.folder)}${f.img_count ? ` (${f.img_count})` : ''}</option>`).join('')}
           </select>
         ` : ''}
-        <select id="tag-sort-select" class="input input-sm" title="排序方式">
+        <select id="tag-sort-select" class="input input-sm tag-sort-select" title="排序方式">
           ${sortOptions}
         </select>
-        ${hasSplitData ? `
-          <div class="segmented seg-xs tag-mode-seg" id="tag-mode-seg" role="group" aria-label="标签词频统计口径">
-            <button type="button" class="seg-btn ${view.mode === 'split' ? 'active' : ''}" data-tag-mode="split" title="将含中英文标点或分隔符的整句标签自动拆分为独立词元统计">拆分词频</button>
-            <button type="button" class="seg-btn ${view.mode === 'raw' ? 'active' : ''}" data-tag-mode="raw" title="按内嵌词频记录中的原始标签项直接统计">原始标签</button>
-          </div>
-        ` : ''}
-        <div class="tag-toolbar-right">
-          <div class="segmented seg-xs" id="tag-layout-seg">
+        <div class="tag-toolbar-segs">
+          ${hasSplitData ? `
+            <div class="segmented seg-xs tag-mode-seg" id="tag-mode-seg" role="group" aria-label="标签词频统计口径">
+              <button type="button" class="seg-btn ${view.mode === 'split' ? 'active' : ''}" data-tag-mode="split" title="将含中英文标点或分隔符的整句标签自动拆分为独立词元统计">拆分词频</button>
+              <button type="button" class="seg-btn ${view.mode === 'raw' ? 'active' : ''}" data-tag-mode="raw" title="按内嵌词频记录中的原始标签项直接统计">原始标签</button>
+            </div>
+          ` : ''}
+          <div class="segmented seg-xs" id="tag-layout-seg" role="group" aria-label="标签展示方式">
             <button type="button" class="seg-btn ${view.layout === 'list' ? 'active' : ''}" data-tag-layout="list">列表</button>
             <button type="button" class="seg-btn ${view.layout === 'pills' ? 'active' : ''}" data-tag-layout="pills">胶囊</button>
           </div>
-          <span class="tiny tertiary tag-stat-total-txt" id="tag-stat-total"></span>
-          <button class="btn btn-ghost btn-sm tag-copy-btn" type="button" id="btn-copy-filtered-tags" title="按原始标签格式复制当前列表">${icon('copy', 12)}复制标签</button>
         </div>
       </div>
-      <div id="tag-stats-body" class="mt-8"></div>
+      <div class="tag-list-head">
+        <span class="tag-list-head-label">标签统计 <span class="badge badge-gray mono tabular tag-stat-total-txt" id="tag-stat-total">0</span></span>
+        <button class="btn btn-ghost btn-xs tag-copy-btn" type="button" id="btn-copy-filtered-tags" title="按原始标签格式复制当前筛选的全部标签">${icon('copy', 13)}复制全部</button>
+      </div>
+      <div id="tag-stats-body"></div>
     </div>
   `;
 
@@ -109,7 +111,7 @@ export function renderTagStatsPanel(container, item) {
     if (copyBtn) copyBtn.disabled = !list.length;
 
     if (!list.length) {
-      bodyEl.innerHTML = `<div class="tiny tertiary" style="padding:18px 4px;text-align:center;">没有匹配的标签</div>`;
+      bodyEl.innerHTML = `<div class="empty-inline">没有匹配的标签</div>`;
       return;
     }
 
@@ -130,7 +132,7 @@ export function renderTagStatsPanel(container, item) {
             const barTip = cov !== null ? `词频占比 ${Math.round(((Number(t.count) || 0) / maxCount) * 100)}% · 子集覆盖率 ${cov}%` : `词频占比 ${Math.round(((Number(t.count) || 0) / maxCount) * 100)}%`;
             return `<button type="button" class="tag-stat-row" data-copy-tag="${escapeAttr(t.tag)}" title="点击复制原始标签：${escapeAttr(t.tag)}（出现 ${t.count} 次${cov !== null ? ` · 覆盖率 ${cov}%` : ''}）">
               <span class="tag-stat-name ${isLong ? 'is-long' : ''}">${escapeHtml(disp)}</span>
-              <span class="tag-stat-bar" title="${barTip}"><i style="width:${barPct}%;"></i></span>
+              <span class="tag-stat-bar" title="${barTip}"><i style="--w:${barPct}%;"></i></span>
               <span class="tag-stat-count mono">${t.count}</span>
             </button>`;
           }).join('')}

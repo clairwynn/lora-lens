@@ -265,23 +265,25 @@ def _extract_stated_metadata(parsed_meta: dict[str, Any]) -> dict[str, Any]:
     model_title = pick("modelspec.title", "ss_output_name", "name", "model_name")
 
     triggers: list[str] = []
-    for k in ("modelspec.trigger_phrase", "modelspec.triggers", "trigger_words", "trigger", "instance_prompt"):
+    for k in ("modelspec.trigger_words", "modelspec.triggers", "modelspec.trigger_phrase", "ss_trigger_words", "trigger_words", "trigger", "instance_prompt"):
         v = parsed_meta.get(k)
         if v is None:
             continue
         if isinstance(v, list):
             for x in v:
                 s = str(x).strip()
-                if s and s not in triggers:
+                if s and s.lower() not in ("none", "null", "nil") and s not in triggers:
                     triggers.append(s)
         else:
             for part in re.split(r"[,，\n;；]+", str(v)):
                 s = part.strip().strip('"').strip("'")
-                if s and len(s) < 80 and s not in triggers:
+                if s and len(s) < 80 and s.lower() not in ("none", "null", "nil") and s not in triggers:
                     triggers.append(s)
 
     comment = parsed_meta.get("ss_training_comment")
     comment_str = str(comment).strip() if comment is not None else ""
+    if comment_str.lower() in ("none", "null", "nil"):
+        comment_str = ""
 
     return {
         "stated_base": stated_base,

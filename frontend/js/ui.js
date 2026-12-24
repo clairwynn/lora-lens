@@ -22,7 +22,7 @@ export function toast(message, type = 'success', duration = 3000, subText = '') 
   const iconName = { success: 'check-circle', info: 'info', warn: 'alert-triangle', error: 'alert-circle' }[type] || 'info';
   el.className = `toast toast-${type}`;
   el.innerHTML = `
-    <span class="toast-ico">${icon(iconName, 17)}</span>
+    <span class="toast-ico">${icon(iconName, 15)}</span>
     <div class="toast-msg">${escapeHtml(message)}${subText ? `<small>${escapeHtml(subText)}</small>` : ''}</div>
   `;
   root.appendChild(el);
@@ -49,7 +49,7 @@ export function openModal({ title, bodyHTML, footerHTML = '', size = '', flushBo
       ${title !== null ? `
         <div class="modal-header">
           <h3 class="modal-title">${escapeHtml(title)}</h3>
-          ${dismissible ? `<button class="btn btn-ghost btn-icon modal-close-btn" type="button" title="关闭 (Esc)">${icon('x', 16)}</button>` : ''}
+          ${dismissible ? `<button class="btn btn-ghost btn-icon modal-close-btn" type="button" title="关闭 (Esc)">${icon('x', 15)}</button>` : ''}
         </div>` : ''}
       <div class="modal-body ${flushBody ? 'modal-body-flush' : ''}">${bodyHTML || ''}</div>
       ${footerHTML ? `<div class="modal-footer">${footerHTML}</div>` : ''}
@@ -62,8 +62,15 @@ export function openModal({ title, bodyHTML, footerHTML = '', size = '', flushBo
     closed = true;
     const idx = openModals.indexOf(handle);
     if (idx !== -1) openModals.splice(idx, 1);
-    backdrop.remove();
     document.removeEventListener('keydown', escHandler, true);
+    const reduce = document.documentElement.classList.contains('reduce-motion') || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (backdrop.isConnected && !reduce) {
+      backdrop.classList.add('is-closing');
+      backdrop.style.pointerEvents = 'none';
+      setTimeout(() => { if (backdrop.isConnected) backdrop.remove(); }, 120);
+    } else if (backdrop.isConnected) {
+      backdrop.remove();
+    }
     if (typeof onClose === 'function') {
       try { onClose(result); } catch (e) { console.error(e); }
     }
@@ -108,7 +115,7 @@ export function confirmDialog({ title = '确认操作', message = '', confirmTex
     };
     const h = openModal({
       title,
-      bodyHTML: `<div style="font-size:13.5px;line-height:1.65;color:var(--text-primary);">${message}</div>${extraHTML}`,
+      bodyHTML: `<div class="confirm-msg">${message}</div>${extraHTML}`,
       footerHTML: `
         <button class="btn btn-secondary" type="button" data-act="cancel">${escapeHtml(cancelText)}</button>
         <button class="btn ${danger ? 'btn-danger-soft' : 'btn-primary'}" type="button" data-act="ok">${escapeHtml(confirmText)}</button>
@@ -129,7 +136,7 @@ export function alertDialog({ title = '提示', message = '', detailHTML = '', o
   return new Promise((resolve) => {
     const h = openModal({
       title,
-      bodyHTML: `<div style="font-size:13px;line-height:1.65;">${escapeHtml(message)}</div>${detailHTML || ''}`,
+      bodyHTML: `<div class="confirm-msg">${escapeHtml(message)}</div>${detailHTML || ''}`,
       footerHTML: `<button class="btn btn-primary" type="button" data-act="ok">${escapeHtml(okText)}</button>`,
       onMount: (root, close) => {
         root.querySelector('[data-act="ok"]').addEventListener('click', () => { close(); resolve(); });
@@ -144,8 +151,9 @@ export function showImageLightbox(src, caption = '') {
     size: 'xl',
     flushBody: true,
     bodyHTML: `
-      <div style="background:#111;display:flex;align-items:center;justify-content:center;flex:1;min-height:0;padding:16px;">
-        <img src="${escapeAttr(src)}" alt="预览" style="max-width:100%;max-height:calc(100vh - 190px);object-fit:contain;border-radius:8px;">
+      <div class="lightbox-stage">
+        <img src="${escapeAttr(src)}" alt="${escapeAttr(caption || '预览大图')}" class="lightbox-img" onerror="this.closest('.lightbox-stage')?.classList.add('is-img-error')">
+        <div class="stage-error-box">${icon('image', 20)}<span>大图加载失败</span></div>
       </div>
     `,
     footerHTML: `<span class="tiny muted grow">点击关闭或按 Esc 返回</span><button class="btn btn-secondary" type="button" data-act="close">关闭</button>`,
@@ -216,8 +224,8 @@ export function openDropdownMenu(anchor, items, opts = {}) {
   menu.innerHTML = (items || []).map((it, idx) => {
     if (!it) return '';
     if (it.separator) return '<div class="float-menu-sep"></div>';
-    const iconHtml = it.icon ? `<span class="fm-ico">${icon(it.icon, 14)}</span>` : (it.checked !== undefined ? `<span class="fm-ico">${it.checked ? icon('check', 14) : ''}</span>` : '');
-    return `<button type="button" class="float-menu-item ${it.danger ? 'fm-danger' : ''}" role="menuitem" data-mi="${idx}" ${it.disabled ? 'disabled' : ''}>
+    const iconHtml = it.icon ? `<span class="fm-ico">${icon(it.icon, 15)}</span>` : (it.checked !== undefined ? `<span class="fm-ico">${it.checked ? icon('check', 15) : ''}</span>` : '');
+    return `<button type="button" class="float-menu-item ${it.danger ? 'fm-danger' : ''} ${it.checked === true ? 'fm-checked' : ''}" role="menuitem" data-mi="${idx}" ${it.disabled ? 'disabled' : ''}>
       ${iconHtml}<span class="fm-label">${escapeHtml(it.label)}</span>${it.rightText ? `<span class="fm-right">${escapeHtml(it.rightText)}</span>` : ''}
     </button>`;
   }).join('');
@@ -315,8 +323,7 @@ export function openDropdownMenu(anchor, items, opts = {}) {
     if (items[idx] && items[idx].checked === true) { initialBtn = b; break; }
   }
   if (!initialBtn && candidates.length) initialBtn = candidates[0];
-  if (initialBtn) {
-    initialBtn.classList.add('fm-kb-focus');
+  if (initialBtn && items[parseInt(initialBtn.getAttribute('data-mi'), 10)] && items[parseInt(initialBtn.getAttribute('data-mi'), 10)].checked === true) {
     try { initialBtn.focus({ preventScroll: true }); } catch (e) { initialBtn.focus(); }
   }
 

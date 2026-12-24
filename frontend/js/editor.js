@@ -102,7 +102,7 @@ export function renderMetaEditor(container, item, ctx) {
             </div>
           ` : `
             <button class="btn btn-secondary btn-sm" type="button" id="btn-format-json">${icon('wand', 13)}格式化</button>
-            <button class="btn btn-secondary btn-sm" type="button" id="btn-toggle-json-wrap" title="自动换行">换行</button>
+            <label class="switch-inline json-wrap-switch" title="自动换行"><span class="switch"><input type="checkbox" id="btn-toggle-json-wrap" ${item.jsonWrap !== false ? 'checked' : ''}/><span class="switch-slider"></span></span><span class="tiny muted">换行</span></label>
             <span id="json-valid-badge"></span>
           `}
         </div>
@@ -113,12 +113,12 @@ export function renderMetaEditor(container, item, ctx) {
             <button class="btn btn-ghost btn-sm" type="button" id="btn-revert-meta" title="放弃未保存的修改">${icon('undo', 13)}撤销</button>
             <button class="btn btn-primary btn-sm" type="button" id="btn-save-meta">${icon('save', 13)}<span id="save-btn-label">保存</span></button>
           ` : `<button class="btn btn-outline btn-sm" type="button" id="btn-copy-readonly-json">${icon('copy', 13)}复制 JSON</button>`}
-          <button class="btn btn-ghost btn-sm btn-icon" type="button" id="btn-meta-more" title="更多操作" aria-label="元数据更多操作">${icon('more', 16)}</button>
+          <button class="btn btn-ghost btn-sm btn-icon" type="button" id="btn-meta-more" title="更多操作" aria-label="元数据更多操作">${icon('more', 15)}</button>
         </div>
       </div>
 
       <div id="editor-body-area"></div>
-      <div id="json-error-line" class="tiny mt-8" style="color:var(--red);display:none;"></div>
+      <div id="json-error-line" class="tiny mt-8 text-danger" hidden></div>
     </div>
   `;
 
@@ -126,7 +126,7 @@ export function renderMetaEditor(container, item, ctx) {
     const changed = dirtyKeys(item);
     const countEl = container.querySelector('#meta-count-text');
     const totalKeys = Object.keys(item.editMeta).length;
-    countEl.innerHTML = `共 ${totalKeys} 个键 ${changed.length ? `<span class="badge badge-orange ml-8" style="margin-left:8px;">${changed.length} 处未保存</span>` : ''}`;
+    countEl.innerHTML = `共 ${totalKeys} 个键 ${changed.length ? `<span class="badge badge-orange ml-8">${changed.length} 处未保存</span>` : ''}`;
 
     const saveBtn = container.querySelector('#btn-save-meta');
     if (saveBtn) {
@@ -224,7 +224,7 @@ export function renderMetaEditor(container, item, ctx) {
             : `<span class="badge badge-red">语法错误</span>`;
         }
         if (errLine) {
-          errLine.style.display = item.jsonValid ? 'none' : 'block';
+          errLine.hidden = item.jsonValid;
           errLine.textContent = item.jsonValid ? '' : `错误详情：${item.jsonError}`;
         }
         updateHeaderStatus();
@@ -244,12 +244,10 @@ export function renderMetaEditor(container, item, ctx) {
         }
       });
 
-      container.querySelector('#btn-toggle-json-wrap')?.addEventListener('click', (e) => {
-        item.jsonWrap = item.jsonWrap === false;
+      container.querySelector('#btn-toggle-json-wrap')?.addEventListener('change', (e) => {
+        item.jsonWrap = !!e.currentTarget.checked;
         const wrapEl = area.querySelector('.code-editor-wrap');
         if (wrapEl) wrapEl.classList.toggle('wrap-lines', item.jsonWrap !== false);
-        e.currentTarget.classList.toggle('btn-primary', item.jsonWrap !== false);
-        e.currentTarget.classList.toggle('btn-secondary', item.jsonWrap === false);
         paint();
       });
     } else if (item.editorMode === 'tree') {
@@ -304,13 +302,13 @@ export function renderMetaEditor(container, item, ctx) {
         return `
           <details class="mtree-node" data-tpath="${escapeAttr(pathStr)}" ${isOpen ? 'open' : ''} style="--tdepth:${depth}">
             <summary class="mtree-summary">
-              <span class="mtree-caret">▸</span>
+              <span class="mtree-caret">${icon('chevron-right', 13)}</span>
               <span class="mtree-key mono">${escapeHtml(String(key))}</span>
               <span class="mtree-type">${meta}</span>
               <button type="button" class="mtree-copy btn-ghost-mini" data-tcopy="${escapeAttr(pathStr)}" title="复制该节点 JSON">复制</button>
             </summary>
             <div class="mtree-children">
-              ${filtered.slice(0, 500).map(([k, v], i) => renderNode(k, v, `${pathStr}.${k}`, depth + 1)).join('') || '<div class="tiny tertiary" style="padding:4px 12px;">无匹配子节点</div>'}
+              ${filtered.slice(0, 500).map(([k, v], i) => renderNode(k, v, `${pathStr}.${k}`, depth + 1)).join('') || '<div class="empty-inline mtree-sub-empty">无匹配子节点</div>'}
             </div>
           </details>
         `;
@@ -357,7 +355,7 @@ export function renderMetaEditor(container, item, ctx) {
         </div>
       </div>
       <div class="mtree-wrap">
-        ${topShown.length ? topShown.map(([k, v]) => renderNode(k, v, k, 0)).join('') : `<div class="empty-state" style="padding:28px 10px;"><div class="muted small">没有匹配「${escapeHtml(q)}」的字段。</div></div>`}
+        ${topShown.length ? topShown.map(([k, v]) => renderNode(k, v, k, 0)).join('') : `<div class="empty-inline">没有匹配的键名</div>`}
       </div>
     `;
 
@@ -411,7 +409,7 @@ export function renderMetaEditor(container, item, ctx) {
 
     if (!keys.length) {
       area.innerHTML = `
-        <div class="empty-state" style="padding:30px 10px;">
+        <div class="empty-state meta-empty-box">
           <div class="muted">该模型没有内嵌 <code>__metadata__</code> 键值。</div>
           <div class="tiny tertiary mt-8">${info.read_only ? '只读格式不支持添加键值。' : ''}</div>
         </div>
@@ -422,6 +420,7 @@ export function renderMetaEditor(container, item, ctx) {
     area.innerHTML = `
       <div class="meta-table-wrap">
         <table class="meta-table">
+          <colgroup><col class="meta-col-key"><col class="meta-col-val"><col class="meta-col-ops"></colgroup>
           <thead>
             <tr>
               <th class="col-key">字段键名 / 中文说明</th>
@@ -432,7 +431,7 @@ export function renderMetaEditor(container, item, ctx) {
           <tbody id="meta-tbody"></tbody>
         </table>
       </div>
-      ${q && !shownKeys.length ? `<div class="tiny tertiary mt-8">没有匹配「${escapeHtml(q)}」的字段。</div>` : ''}
+      ${q && !shownKeys.length ? `<div class="empty-inline">没有匹配的键名</div>` : ''}
     `;
 
     const tbody = area.querySelector('#meta-tbody');
@@ -450,11 +449,11 @@ export function renderMetaEditor(container, item, ctx) {
           </td>
           <td>
             <textarea class="meta-val-input" data-meta-val="${escapeAttr(encKey)}" rows="1" ${info.read_only ? 'readonly' : ''}>${escapeHtml(val)}</textarea>
-            ${pretty !== null ? `<button class="btn btn-ghost btn-sm mt-8" type="button" data-edit-json="${escapeAttr(encKey)}" style="padding:2px 6px;font-size:11px;">${icon('code', 12)}可视化编辑 JSON 对象/数组</button>` : ''}
+            ${pretty !== null ? `<button class="btn btn-ghost btn-xs mt-8" type="button" data-edit-json="${escapeAttr(encKey)}">${icon('code', 13)}JSON 编辑</button>` : ''}
           </td>
-          <td style="text-align:right;">
-            <button class="btn btn-ghost btn-icon" type="button" data-copy-field="${escapeAttr(encKey)}" title="复制字段值">${icon('copy', 13)}</button>
-            ${!info.read_only ? `<button class="btn btn-ghost btn-icon" type="button" data-del-field="${escapeAttr(encKey)}" title="删除此键" style="color:var(--red);">${icon('trash', 13)}</button>` : ''}
+          <td class="col-ops-cell">
+            <button class="btn btn-ghost btn-xs btn-icon" type="button" data-copy-field="${escapeAttr(encKey)}" title="复制字段值">${icon('copy', 13)}</button>
+            ${!info.read_only ? `<button class="btn btn-ghost btn-xs btn-icon btn-danger-ghost" type="button" data-del-field="${escapeAttr(encKey)}" title="删除此键">${icon('trash', 13)}</button>` : ''}
           </td>
         </tr>
       `;
@@ -499,13 +498,13 @@ export function renderMetaEditor(container, item, ctx) {
           title: `编辑字段 JSON：${k}`,
           size: 'lg',
           bodyHTML: `
-            <textarea id="nested-json-ta" class="input mono" rows="16" style="font-size:12px;white-space:pre;">${escapeHtml(pretty)}</textarea>
-            <div id="nested-json-err" class="tiny mt-8" style="color:var(--red);"></div>
+            <textarea id="nested-json-ta" class="input mono code-area" rows="16">${escapeHtml(pretty)}</textarea>
+            <div id="nested-json-err" class="tiny mt-8 text-danger"></div>
           `,
           footerHTML: `
             <button class="btn btn-secondary" type="button" id="nested-fmt-btn">格式化</button>
             <div class="grow"></div>
-            <button class="btn btn-ghost" type="button" data-c="cancel">取消</button>
+            <button class="btn btn-secondary" type="button" data-c="cancel">取消</button>
             <button class="btn btn-primary" type="button" data-c="ok">应用到字段</button>
           `,
           onMount: (r, close) => {
@@ -576,7 +575,7 @@ export function renderMetaEditor(container, item, ctx) {
           <textarea class="input mono" id="new-val-input" rows="3" placeholder="输入值"></textarea>
         </div>
       `,
-      footerHTML: `<button class="btn btn-ghost" type="button" data-x="cancel">取消</button><button class="btn btn-primary" type="button" data-x="ok">添加</button>`,
+      footerHTML: `<button class="btn btn-secondary" type="button" data-x="cancel">取消</button><button class="btn btn-primary" type="button" data-x="ok">添加</button>`,
       onMount: (r, close) => {
         r.querySelector('[data-x="cancel"]').addEventListener('click', () => close());
         r.querySelector('[data-x="ok"]').addEventListener('click', () => {
@@ -723,8 +722,8 @@ export function renderMetaEditor(container, item, ctx) {
       }
       items.push({ label: '另存为新文件…', icon: 'save', onClick: () => doSaveMeta('save_as') });
       items.push({
-        label: state.config.autoBackup !== false ? '✓ 写入前备份 (.bak)' : '写入前备份 (.bak)',
-        icon: 'box',
+        label: '写入前备份 (.bak)',
+        checked: state.config.autoBackup !== false,
         onClick: () => {
           state.config.autoBackup = !(state.config.autoBackup !== false);
           api('config/update', { partial: { autoBackup: state.config.autoBackup } }).catch(() => {});
@@ -748,7 +747,7 @@ function askPathModal(title, defaultVal) {
         <div class="small muted mb-8">当前运行环境不支持系统文件对话框，请输入完整的保存路径（需以 .safetensors 结尾）：</div>
         <input class="input mono" id="dest-path-input" value="${escapeAttr(defaultVal)}">
       `,
-      footerHTML: `<button class="btn btn-ghost" type="button" data-x="c">取消</button><button class="btn btn-primary" type="button" data-x="o">确定</button>`,
+      footerHTML: `<button class="btn btn-secondary" type="button" data-x="c">取消</button><button class="btn btn-primary" type="button" data-x="o">确定</button>`,
       onClose: (val) => resolve(val || ''),
       onMount: (r, close) => {
         r.querySelector('[data-x="c"]').addEventListener('click', () => close(''));

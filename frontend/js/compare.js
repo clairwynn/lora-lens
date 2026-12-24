@@ -5,6 +5,7 @@ import { escapeHtml, escapeAttr, toast, openModal, copyText, formatNum } from '.
 import { api, localImageUrl, onlineImageUrl } from './api.js';
 import { state } from './state.js';
 import { categoryBadgeClass, familyBadgeClass, DEFAULT_CATEGORIES, openCategoryModal, openTrainBaseModal } from './taxonomy.js';
+import { renderWeightComparePane } from './weight_compare.js';
 
 const MAX_COMPARE_COLS = 10;
 
@@ -14,7 +15,7 @@ const trainingCacheMap = new Map(); // path(lower) -> Promise<trainingData|null>
 let activeModalHandle = null;
 let modalRootEl = null;
 let modalCtx = null;
-const modalPrefs = { diffOnly: false };
+const modalPrefs = { diffOnly: false, mode: 'params' };
 const collapsedSecs = new Set();
 
 function localKey(path) {
@@ -188,7 +189,9 @@ function notifyBadgeChange(ctxRef) {
     const btn = document.getElementById('tb-compare-btn');
     if (btn) {
       const n = compareEntries.length;
-      btn.innerHTML = `${icon('columns', 16)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
+      btn.innerHTML = `${icon('columns', 15)}${n ? `<span class="tb-cmp-badge mono" id="tb-cmp-badge">${n}</span>` : ''}`;
+      btn.title = '模型对比（参数 / 权重）';
+      btn.setAttribute('aria-label', '模型对比（参数 / 权重）');
       btn.classList.toggle('has-items', n > 0);
     }
   }
@@ -196,11 +199,19 @@ function notifyBadgeChange(ctxRef) {
 
 // ---------------- 弹窗主体 ----------------
 
-export function openCompareModal(ctx) {
+export function openCompareModal(ctx, opts = {}) {
   modalCtx = ctx || modalCtx;
-  if (activeModalHandle) {
-    // 已打开时仅刷新表格内容
-    drawCompareTable();
+  if (opts && (opts.mode === 'params' || opts.mode === 'weights')) {
+    modalPrefs.mode = opts.mode;
+  }
+  if (activeModalHandle && modalRootEl && modalRootEl.isConnected) {
+    applyCompareMode(modalRootEl, false);
+    if (modalPrefs.mode !== 'weights') {
+      drawCompareTable();
+      loadAllColumnsData().then(() => {
+        if (modalRootEl && modalRootEl.isConnected && modalPrefs.mode !== 'weights') drawCompareTable();
+      });
+    }
     return activeModalHandle;
   }
 
@@ -209,49 +220,67 @@ export function openCompareModal(ctx) {
   const famOptions = famsInQueue.map(f => `<option value="fam:${escapeAttr(f)}">按家族拉入「${escapeHtml(f)}」</option>`).join('');
   const batchOptions = `<optgroup label="按用途分类批量加入">${catOptions}</optgroup>` + (famOptions ? `<optgroup label="按底模家族批量加入">${famOptions}</optgroup>` : '');
 
+  const isWeightsInit = modalPrefs.mode === 'weights';
   const bodyHTML = `
-    <div class="cmp-root" style="display:flex;flex-direction:column;flex:1;min-height:0;">
-      <div class="cmp-toolbar">
+    <div class="cmp-root">
+      <div class="cmp-mode-bar">
+        <div class="segmented seg-sm cmp-mode-seg" role="tablist" aria-label="对比模式">
+          <button type="button" class="seg-btn ${!isWeightsInit ? 'active' : ''}" data-cmp-mode="params" role="tab" aria-selected="${!isWeightsInit}">参数对比</button>
+          <button type="button" class="seg-btn ${isWeightsInit ? 'active' : ''}" data-cmp-mode="weights" role="tab" aria-selected="${isWeightsInit}">权重对比</button>
+        </div>
+        <span class="tiny tertiary cmp-mode-hint" id="cmp-mode-hint"></span>
+      </div>
+      <div class="cmp-toolbar" id="cmp-params-tools" ${isWeightsInit ? 'hidden' : ''}>
         <label class="switch-inline" title="隐藏各列取值完全相同的行，以及无数据的分组">
           <span class="switch"><input type="checkbox" id="cmp-diff-chk" ${modalPrefs.diffOnly ? 'checked' : ''}><span class="switch-slider"></span></span>
           只看差异
         </label>
         <div class="cmp-vsep"></div>
-        <select id="cmp-model-add-select" class="input input-sm" style="width:168px;font-size:11.5px;" title="添加队列中的单个本地模型到对比表">
+        <select id="cmp-model-add-select" class="input input-sm cmp-add-select" title="添加队列中的单个本地模型到对比表">
           ${buildModelAddOptionsHtml()}
         </select>
-        <select id="cmp-cat-add-select" class="input input-sm" style="width:166px;font-size:11.5px;" title="把当前队列中属于该分类或家族的模型批量加入对比">
+        <select id="cmp-cat-add-select" class="input input-sm cmp-add-select" title="把当前队列中属于该分类或家族的模型批量加入对比">
           <option value="">批量添加同类型…</option>
           ${batchOptions}
         </select>
         <div id="cmp-summary-bar" class="cmp-summary-inline"></div>
         <div class="grow"></div>
-        <div class="flex" style="gap:6px;align-items:center;flex-wrap:nowrap;">
-          <input type="text" id="cmp-online-inp" class="input input-sm" style="width:230px;font-size:11.5px;" placeholder="搜 CivitAI 或粘贴链接 / ID 添加在线列" autocomplete="off">
-          <button class="btn btn-secondary btn-sm" type="button" id="cmp-online-btn">添加在线</button>
+        <div class="flex items-center gap-6 cmp-nowrap">
+          <input type="text" id="cmp-online-inp" class="input input-sm cmp-online-inp" placeholder="搜 CivitAI 或粘贴链接 / ID" autocomplete="off" title="搜索 CivitAI 或粘贴链接 / ID 添加在线列">
+          <button class="btn btn-secondary btn-xs" type="button" id="cmp-online-btn">添加在线</button>
         </div>
-        <button class="btn btn-ghost btn-sm" type="button" id="cmp-clear-btn" title="清空对比列表">清空</button>
+        <button class="btn btn-ghost btn-xs" type="button" id="cmp-clear-btn" title="清空对比列表">清空</button>
       </div>
-      <div id="cmp-search-panel" class="cmp-search-panel" hidden></div>
-      <div class="cmp-table-wrap" id="cmp-table-wrap">
+      <div id="cmp-search-panel" class="cmp-search-panel" data-user-open="0" hidden></div>
+      <div class="cmp-table-wrap" id="cmp-table-wrap" ${isWeightsInit ? 'hidden' : ''}>
         <div id="cmp-table-host"></div>
       </div>
+      <div class="cmp-weights-pane" id="cmp-weights-pane" ${isWeightsInit ? '' : 'hidden'}></div>
     </div>
   `;
 
   const footerHTML = `
     <div class="grow"></div>
-    <button class="btn btn-primary" type="button" id="cmp-footer-close">完成</button>
+    <button class="btn btn-secondary" type="button" id="cmp-footer-close">关闭</button>
   `;
 
   activeModalHandle = openModal({
-    title: '多模型参数对比',
+    title: '模型对比',
     size: 'compare',
     flushBody: true,
     bodyHTML,
     footerHTML,
     onMount: (root, close) => {
       modalRootEl = root;
+      root.querySelectorAll('[data-cmp-mode]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const m = btn.getAttribute('data-cmp-mode');
+          if (m && m !== modalPrefs.mode) {
+            modalPrefs.mode = m;
+            applyCompareMode(root, true);
+          }
+        });
+      });
       root.querySelector('#cmp-diff-chk').addEventListener('change', (e) => {
         modalPrefs.diffOnly = !!e.target.checked;
         drawCompareTable();
@@ -289,6 +318,7 @@ export function openCompareModal(ctx) {
         if (e.key === 'Enter') { e.preventDefault(); doOnlineAdd(); }
       });
 
+      applyCompareMode(root, false);
       drawCompareTable();
       loadAllColumnsData().then(() => {
         if (modalRootEl === root && root.isConnected) drawCompareTable();
@@ -300,6 +330,46 @@ export function openCompareModal(ctx) {
     },
   });
   return activeModalHandle;
+}
+
+function applyCompareMode(root, ensureData) {
+  if (!root || !root.isConnected) return;
+  const isWeights = modalPrefs.mode === 'weights';
+  root.querySelectorAll('[data-cmp-mode]').forEach(btn => {
+    const active = btn.getAttribute('data-cmp-mode') === (isWeights ? 'weights' : 'params');
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  const tools = root.querySelector('#cmp-params-tools');
+  const wrap = root.querySelector('#cmp-table-wrap');
+  const panel = root.querySelector('#cmp-search-panel');
+  const weightsPane = root.querySelector('#cmp-weights-pane');
+  const hint = root.querySelector('#cmp-mode-hint');
+  if (hint) hint.textContent = isWeights ? '同系列两版权重 · 余弦相似度与相对 L2' : '多模型超参与结构 · 最多 10 列并排';
+  if (tools) tools.hidden = isWeights;
+  if (wrap) wrap.hidden = isWeights;
+  if (panel) {
+    if (isWeights) {
+      if (!panel.hidden) panel.dataset.wasOpen = '1';
+      panel.hidden = true;
+    } else {
+      panel.hidden = panel.dataset.wasOpen !== '1' || !panel.innerHTML;
+      panel.dataset.wasOpen = '0';
+    }
+  }
+  // 权重面板常驻 DOM：首次挂载后往返切换 0 重算、0 闪烁
+  if (weightsPane) {
+    weightsPane.hidden = !isWeights;
+    if (isWeights && !weightsPane.querySelector('.wc-view, .wc-empty-state')) {
+      renderWeightComparePane(weightsPane, modalCtx);
+    }
+  }
+  if (!isWeights && ensureData) {
+    drawCompareTable();
+    loadAllColumnsData().then(() => {
+      if (modalRootEl === root && root.isConnected && modalPrefs.mode !== 'weights') drawCompareTable();
+    });
+  }
 }
 
 async function runOnlineAddInModal(root) {
@@ -330,12 +400,13 @@ async function runOnlineAddInModal(root) {
     } else {
       const panel = root.querySelector('#cmp-search-panel');
       panel.hidden = false;
-      panel.innerHTML = `<div class="flex gap-8 small muted" style="padding:10px 4px;"><span class="spinner"></span>正在搜索 CivitAI 模型库…</div>`;
+      panel.dataset.wasOpen = '1';
+      panel.innerHTML = `<div class="flex gap-8 small muted cmp-inline-loading"><span class="spinner"></span>正在搜索 CivitAI 模型库…</div>`;
       const r = await api('online/search', { query: val, limit: 12 });
       if (r && r.ok) {
         renderOnlineCandidates(root, r.items || [], r.source_label || 'CivitAI');
       } else {
-        panel.innerHTML = `<div class="small muted" style="padding:8px 4px;">搜索未成功：${escapeHtml((r && r.error) || '网络异常')}</div>`;
+        panel.innerHTML = `<div class="empty-inline">搜索未成功：${escapeHtml((r && r.error) || '网络异常')}</div>`;
       }
     }
     if (activeModalHandle) drawCompareTable();
@@ -350,14 +421,14 @@ async function runOnlineAddInModal(root) {
 function renderOnlineCandidates(root, itemsArr, sourceLabel) {
   const panel = root.querySelector('#cmp-search-panel');
   if (!itemsArr.length) {
-    panel.innerHTML = `<div class="small muted" style="padding:6px 4px;">没有找到相关在线模型，试试更短的关键词。</div>`;
+    panel.innerHTML = `<div class="empty-inline">没有找到相关在线模型，试试更短的关键词。</div>`;
     return;
   }
   const blurOn = state.config.nsfwBlur !== false;
   panel.innerHTML = `
-    <div class="flex mb-8" style="justify-content:space-between;align-items:center;">
+    <div class="flex justify-between items-center mb-8">
       <span class="tiny muted">找到 ${itemsArr.length} 个在线模型：</span>
-      <button class="btn btn-ghost btn-sm" type="button" id="cmp-panel-hide" style="padding:2px 6px;">收起</button>
+      <button class="btn btn-ghost btn-xs" type="button" id="cmp-panel-hide">收起</button>
     </div>
     <div class="cmp-cand-grid">
       ${itemsArr.map((it, idx) => {
@@ -366,13 +437,13 @@ function renderOnlineCandidates(root, itemsArr, sourceLabel) {
         return `
           <div class="cmp-cand-item">
             <div class="cmp-cand-thumb">
-              ${thumbSrc ? `<img src="${escapeAttr(thumbSrc)}" alt="" loading="lazy" style="${nsfwBlur ? 'filter:blur(10px);transform:scale(1.2);' : ''}" onerror="this.style.display='none'">` : `<span class="tiny tertiary">无图</span>`}
+              ${thumbSrc ? `<img src="${escapeAttr(thumbSrc)}" alt="" loading="lazy" class="${nsfwBlur ? 'img-blurred' : ''}" onerror="this.classList.add('is-broken')">` : `<span class="tiny tertiary">无图</span>`}
             </div>
             <div class="cmp-cand-info">
               <div class="cmp-cand-title" title="${escapeAttr(it.model_name + ' · ' + (it.version_name || ''))}">${escapeHtml(it.model_name)}</div>
               <div class="tiny tertiary ellipsis">${escapeHtml(it.version_name || '')}${it.base_model ? ' · ' + escapeHtml(it.base_model) : ''}</div>
-              <div class="flex mt-4" style="gap:4px;margin-top:4px;">
-                <button class="btn btn-secondary btn-sm" type="button" data-cmp-pick="${idx}" style="font-size:10.5px;padding:2px 8px;">添加</button>
+              <div class="flex mt-4">
+                <button class="btn btn-secondary btn-xs" type="button" data-cmp-pick="${idx}">添加</button>
               </div>
             </div>
           </div>
@@ -482,15 +553,15 @@ export function drawCompareTable() {
   const sumBar = modalRootEl ? modalRootEl.querySelector('#cmp-summary-bar') : null;
   const titleEl = activeModalHandle && modalRootEl ? modalRootEl.querySelector('.modal-title') : null;
 
-  if (titleEl) titleEl.textContent = '多模型参数对比';
+  if (titleEl) titleEl.textContent = '模型对比';
   if (!host) return;
 
   if (!compareEntries.length) {
     if (sumBar) sumBar.innerHTML = '';
     host.innerHTML = `
-      <div class="empty-state" style="padding:42px 20px;">
-        <div style="color:var(--accent-bright);margin-bottom:10px;">${icon('columns', 30)}</div>
-        <div class="bold" style="font-size:14px;">对比列表为空</div>
+      <div class="empty-state cmp-empty-state">
+        <div class="empty-icon-box">${icon('columns', 20)}</div>
+        <div class="bold cmp-empty-title">对比列表为空</div>
         <div class="small muted mt-8">从上方下拉添加队列模型，或搜索 CivitAI 添加在线列。</div>
       </div>
     `;
@@ -554,7 +625,7 @@ function renderColsToDom(cols) {
     return {
       cmp: cat,
       text: cat,
-      html: `<span class="badge ${categoryBadgeClass(cat)}" style="cursor:pointer;" data-cmp-cat-path="${escapeAttr(c.path)}" title="点击修改分类（仅本地模型支持）">${escapeHtml(cat)}</span>`,
+      html: `<span class="badge ${categoryBadgeClass(cat)} cmp-clickable-badge" data-cmp-cat-path="${escapeAttr(c.path)}" title="点击修改分类（仅本地模型支持）">${escapeHtml(cat)}</span>`,
     };
   })));
   secIdentity.rows.push(makeRow('底模架构家族', '本地多证据识别家族（CivitAI 官方标签）；在线列显示 CivitAI 标明的底模', cols.map(c => {
@@ -572,7 +643,7 @@ function renderColsToDom(cols) {
     return {
       cmp: tb,
       text: tb || '未识别',
-      html: `<button type="button" class="train-base-chip" data-cmp-tb-path="${escapeAttr(c.path)}" style="font-size:11px;padding:2px 8px;" title="点击编辑训练基底或反查底模哈希"><span class="tb-dot" style="background:${tb ? '#AF52DE' : '#98989D'}"></span><span>${tb ? escapeHtml(tb) : '未识别 · 点击设置'}</span></button>`,
+      html: `<button type="button" class="train-base-chip ${tb ? 'tb-special' : 'tb-official'} cmp-tb-chip" data-cmp-tb-path="${escapeAttr(c.path)}" title="点击编辑训练基底或反查底模哈希"><span class="tb-dot"></span><span>${tb ? escapeHtml(tb) : '未识别 · 点击设置'}</span></button>`,
     };
   })));
   secIdentity.rows.push(makeRow('CivitAI baseModel 标签', null, cols.map(c => c.card && c.card.base_model ? simpleCell(c.card.base_model) : naCell())));
@@ -799,11 +870,11 @@ function renderColsToDom(cols) {
     let thumbHtml = '';
     const blurOn = state.config.nsfwBlur !== false;
     if (c.kind === 'local' && info && info.companions && info.companions.image_path) {
-      thumbHtml = `<img src="${escapeAttr(localImageUrl(info.companions.image_path, 120))}" alt="" onerror="this.style.display='none'">`;
+      thumbHtml = `<img src="${escapeAttr(localImageUrl(info.companions.image_path, 120))}" alt="" onerror="this.classList.add('is-broken')">`;
     } else if (card && (card.thumb_url || (card.images && card.images.length && card.images[0].url))) {
       const u = (card.thumb_url || card.images[0].url);
       const nsfwB = blurOn && !!(card.nsfw || (card.images && card.images[0] && card.images[0].nsfw));
-      thumbHtml = `<img src="${escapeAttr(onlineImageUrl(u, 120))}" alt="" style="${nsfwB ? 'filter:blur(8px);transform:scale(1.18);' : ''}" onerror="this.style.display='none'">`;
+      thumbHtml = `<img src="${escapeAttr(onlineImageUrl(u, 120))}" alt="" class="${nsfwB ? 'img-blurred' : ''}" onerror="this.classList.add('is-broken')">`;
     }
     const titleText = c.kind === 'local'
       ? (info ? (info.name || info.stem) : c.path.split(/[\\/]/).pop())
@@ -816,9 +887,9 @@ function renderColsToDom(cols) {
             <div class="cmp-col-thumb">${thumbHtml || icon('layers', 20)}</div>
             <div class="cmp-col-titles">
               <div class="cmp-col-name ${c.kind === 'local' ? 'clickable' : ''}" ${c.kind === 'local' ? `data-cmp-title-goto="${idx}"` : ''} title="${escapeAttr(titleText)}${c.kind === 'local' ? '（点击跳转选中）' : ''}">${escapeHtml(titleText)}</div>
-              <div class="cmp-col-sub flex wrap gap-4" style="margin-top:2px;gap:3px;">
-                ${c.kind === 'local' ? '<span class="badge badge-green" style="font-size:9.5px;padding:0 5px;">本地</span>' : '<span class="badge badge-blue" style="font-size:9.5px;padding:0 5px;">在线</span>'}
-                ${(c.kind === 'local' ? c.a.base_family : (card.base_model || '')) ? `<span class="badge ${familyBadgeClass(c.kind === 'local' ? c.a.base_family : card.base_model)}" style="font-size:9.5px;padding:0 5px;max-width:105px;" title="${escapeAttr(c.kind === 'local' ? (c.a.base_family || '') : (card.base_model || ''))}">${escapeHtml((c.kind === 'local' ? (c.a.base_family || '') : (card.base_model || '')).slice(0, 10))}</span>` : ''}
+              <div class="cmp-col-sub flex wrap gap-4">
+                ${c.kind === 'local' ? '<span class="badge badge-green">本地</span>' : '<span class="badge badge-blue">在线</span>'}
+                ${(c.kind === 'local' ? c.a.base_family : (card.base_model || '')) ? `<span class="badge cmp-fam-badge ${familyBadgeClass(c.kind === 'local' ? c.a.base_family : card.base_model)}" title="${escapeAttr(c.kind === 'local' ? (c.a.base_family || '') : (card.base_model || ''))}">${escapeHtml((c.kind === 'local' ? (c.a.base_family || '') : (card.base_model || '')).slice(0, 10))}</span>` : ''}
               </div>
             </div>
           </div>
@@ -839,7 +910,7 @@ function renderColsToDom(cols) {
   } else {
     visibleSections.forEach((sec, si) => {
       const isCollapsed = collapsedSecs.has(sec.title);
-      bodyRowsHtml += `<tr class="cmp-sec-tr ${isCollapsed ? 'collapsed' : ''}" data-cmp-sec="${si}" data-cmp-sec-title="${escapeAttr(sec.title)}" style="cursor:pointer;" title="点击折叠 / 展开该分区"><td class="cmp-sticky-col cmp-sec-td"><span class="cmp-sec-inline">${icon('chevron-right', 12)}<span>${escapeHtml(sec.title)}</span></span></td><td class="cmp-sec-rest" colspan="${cols.length}">${isCollapsed ? `<span class="tiny tertiary" style="padding-left:8px;">已折叠 ${sec.rows.length} 项</span>` : ''}</td></tr>`;
+      bodyRowsHtml += `<tr class="cmp-sec-tr ${isCollapsed ? 'collapsed' : ''}" data-cmp-sec="${si}" data-cmp-sec-title="${escapeAttr(sec.title)}" title="点击折叠 / 展开该分区"><td class="cmp-sticky-col cmp-sec-td"><span class="cmp-sec-inline">${icon('chevron-right', 12)}<span>${escapeHtml(sec.title)}</span></span></td><td class="cmp-sec-rest" colspan="${cols.length}">${isCollapsed ? `<span class="tiny tertiary cmp-folded-note">已折叠 ${sec.rows.length} 项</span>` : ''}</td></tr>`;
       for (const r of sec.rows) {
         const labelHtml = r.tip
           ? `<div class="cmp-row-label" title="${escapeAttr(r.tip)}">${escapeHtml(r.label)}</div>`
